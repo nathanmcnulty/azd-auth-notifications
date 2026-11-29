@@ -3,7 +3,12 @@ import test from "node:test";
 import azureFunctions from "@azure/functions";
 import { ManagedIdentityTeamsBot } from "../src/bot.js";
 import { MAX_HTTP_BODY_BYTES } from "../src/http-body.js";
-import { createTestTeamsApp } from "./teams-app-fixture.js";
+import {
+  createTestTeamsApp,
+  fixtureAppId,
+  fixtureAuthorization,
+  fixtureConnectorClaims,
+} from "./teams-app-fixture.js";
 
 const { HttpRequest } = azureFunctions;
 const tenant = "11111111-1111-4111-8111-111111111111";
@@ -23,7 +28,10 @@ interface TestActivity {
   serviceUrl: string;
 }
 
-function fixture(realSdk = false) {
+function fixture(
+  realSdk = false,
+  verify = async () => fixtureConnectorClaims as Record<string, unknown> | null,
+) {
   const calls: string[] = [];
   const repository = {
     async init() {
@@ -42,20 +50,22 @@ function fixture(realSdk = false) {
   };
   const sdk = realSdk ? undefined : createTestTeamsApp();
   const bot = new ManagedIdentityTeamsBot(
-    "33333333-3333-4333-8333-333333333333",
+    fixtureAppId,
     tenant,
     repository,
     { error() {} },
     sdk?.app,
+    realSdk ? undefined : { validateAccessToken: verify },
   );
   return { bot, calls, sdk };
 }
 
-function request(text: string) {
+function request(text: string, authorization?: string) {
   return new HttpRequest({
     url: "https://example.invalid/messages",
     method: "POST",
     body: { string: text },
+    headers: authorization ? { authorization } : undefined,
   });
 }
 
@@ -88,14 +98,14 @@ for (const [status, body] of [
   });
 }
 
-test("the real Teams SDK rejects an unsigned activity before storage access", async () => {
+test("the production ingress rejects a request without authorization before storage access", async () => {
   const { bot, calls } = fixture(true);
   const response = await bot.handle(request(JSON.stringify(activity())));
   assert.equal(response.status, 401);
   assert.deepEqual(calls, []);
 });
 
-test("explicit false keeps SDK authentication enabled despite environment opt-out", async () => {
+test("the production ingress requires authorization despite SDK environment opt-out", async () => {
   const previous = process.env.DANGEROUSLY_ALLOW_UNAUTHENTICATED_REQUESTS;
   process.env.DANGEROUSLY_ALLOW_UNAUTHENTICATED_REQUESTS = "true";
   try {
@@ -108,4 +118,96 @@ test("explicit false keeps SDK authentication enabled despite environment opt-ou
       delete process.env.DANGEROUSLY_ALLOW_UNAUTHENTICATED_REQUESTS;
     else process.env.DANGEROUSLY_ALLOW_UNAUTHENTICATED_REQUESTS = previous;
   }
+});
+
+for (const [scenario, claims] of [
+  ["unverified", null],
+  [
+    "Entra issuer",
+    {
+      ...fixtureConnectorClaims,
+      iss: `https://login.microsoftonline.com/${tenant}/v2.0`,
+    },
+  ],
+  ["wrong audience", { ...fixtureConnectorClaims, aud: owner }],
+  [
+    "alternate audience",
+    { ...fixtureConnectorClaims, aud: `api://${fixtureAppId}` },
+  ],
+  ["missing expiry", { ...fixtureConnectorClaims, exp: undefined }],
+  ["missing signed URL", { ...fixtureConnectorClaims, serviceurl: undefined }],
+  [
+    "different signed URL",
+    { ...fixtureConnectorClaims, serviceurl: "https://other.invalid" },
+  ],
+  [
+    "different signed path case",
+    {
+      ...fixtureConnectorClaims,
+      serviceurl: "https://example.invalid/Connector",
+    },
+  ],
+] as const) {
+  test(`blocks ${scenario} before SDK dispatch or Table I/O`, async () => {
+    const { bot, calls, sdk } = fixture(false, async () => claims);
+    for (const action of ["add", "remove"]) {
+      const body = { ...activity(), action };
+      if (scenario === "different signed path case")
+        body.serviceUrl += "/connector";
+      assert.equal(
+        (await bot.handle(request(JSON.stringify(body), fixtureAuthorization)))
+          .status,
+        401,
+      );
+    }
+    assert.equal(sdk?.initializationCalls, 0);
+    assert.equal(sdk?.requestCalls, 0);
+    assert.deepEqual(calls, []);
+  });
+}
+
+test("a bound classic callback permits the SDK trailing slash convention", async () => {
+  const { bot, calls } = fixture();
+  const body = { ...activity(), serviceUrl: "https://example.invalid/" };
+  assert.equal(
+    (await bot.handle(request(JSON.stringify(body), fixtureAuthorization)))
+      .status,
+    200,
+  );
+  assert.deepEqual(calls, ["init", "put"]);
+});
+
+test("rejects Agentic Identity routing on a connector callback", async () => {
+  const { bot, calls, sdk } = fixture();
+  const body = activity();
+  const requestBody = {
+    ...body,
+    recipient: { ...body.recipient, agenticAppBlueprintId: owner },
+  };
+  assert.equal(
+    (
+      await bot.handle(
+        request(JSON.stringify(requestBody), fixtureAuthorization),
+      )
+    ).status,
+    401,
+  );
+  assert.equal(sdk?.requestCalls, 0);
+  assert.deepEqual(calls, []);
+});
+
+test("a verifier error fails closed", async () => {
+  const { bot, calls, sdk } = fixture(false, async () => {
+    throw new Error("offline verification failure");
+  });
+  assert.equal(
+    (
+      await bot.handle(
+        request(JSON.stringify(activity()), fixtureAuthorization),
+      )
+    ).status,
+    401,
+  );
+  assert.equal(sdk?.requestCalls, 0);
+  assert.deepEqual(calls, []);
 });

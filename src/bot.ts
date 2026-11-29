@@ -5,6 +5,9 @@ import {
   type IActivityContext,
   type IPlugin,
 } from "@microsoft/teams.apps";
+// The pinned SDK exposes its JWT verifier through the middleware entry point.
+import { JwtValidator } from "@microsoft/teams.apps/dist/middleware/index.js";
+import { PUBLIC } from "@microsoft/teams.api";
 import type {
   Activity,
   ConversationReference,
@@ -52,8 +55,16 @@ function errorType(error: unknown): string {
 export function classifyBotError(error: unknown): string {
   const source = record(error);
   const bodyError = record(record(source?.body)?.error);
-  const code = safeCode(source?.code) ?? safeCode(bodyError?.code);
-  const status = safeStatus(source?.statusCode) ?? safeStatus(source?.status);
+  const response = record(source?.response);
+  const responseError = record(record(response?.data)?.error);
+  const code =
+    safeCode(responseError?.code) ??
+    safeCode(source?.code) ??
+    safeCode(bodyError?.code);
+  const status =
+    safeStatus(response?.status) ??
+    safeStatus(source?.statusCode) ??
+    safeStatus(source?.status);
   if (status !== undefined && code !== undefined)
     return `TeamsHttp${status}_${code}`;
   if (status !== undefined) return `TeamsHttp${status}`;
@@ -71,10 +82,22 @@ function nonemptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function isServiceUrl(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^https:\/\/[^/]/i.test(value) ||
+    /[\s\\?#]/.test(value)
+  )
+    return false;
+  const url = URL.parse(value);
+  return !!url && !url.username && !url.password;
+}
+
 export class ManagedIdentityTeamsBot {
   private readonly app: App;
   private readonly appId: string;
   private readonly tenantId: string;
+  private readonly connectorVerifier: Pick<JwtValidator, "validateAccessToken">;
   private initialization?: Promise<void>;
 
   constructor(
@@ -83,6 +106,7 @@ export class ManagedIdentityTeamsBot {
     private readonly conversations: ConversationRepository,
     private readonly logger: Logger,
     app?: App,
+    connectorVerifier?: Pick<JwtValidator, "validateAccessToken">,
   ) {
     this.appId =
       normalizedUuid(appId) ??
@@ -94,6 +118,23 @@ export class ManagedIdentityTeamsBot {
       (() => {
         throw Error("TeamsBotTenantIdInvalid");
       })();
+    const sdkLogger = createSafeTeamsLogger(this.logger);
+    this.connectorVerifier =
+      connectorVerifier ??
+      new JwtValidator(
+        {
+          clientId: this.appId,
+          validateIssuer: { allowedIssuer: PUBLIC.tokenIssuer },
+          jwksUriOptions: {
+            type: "uri",
+            uri: PUBLIC.openIdMetadataUrl.replace(
+              /\/openidconfiguration$/,
+              "/keys",
+            ),
+          },
+        },
+        sdkLogger,
+      );
     this.app =
       app ??
       new App({
@@ -102,7 +143,7 @@ export class ManagedIdentityTeamsBot {
         managedIdentityClientId: this.appId,
         messagingEndpoint: "/api/messages",
         dangerouslyAllowUnauthenticatedRequests: false,
-        logger: createSafeTeamsLogger(this.logger),
+        logger: sdkLogger,
       });
     this.app.on("activity", async (context) => {
       await this.captureConversation(context);
@@ -167,16 +208,51 @@ export class ManagedIdentityTeamsBot {
     const parsed = await readBoundedJsonObject(request);
     if (parsed.response) return parsed.response;
     const body = parsed.body;
+    const bearer = /^Bearer +([^\s,]+)$/i.exec(
+      request.headers.get("authorization") ?? "",
+    );
+    const serviceUrl = body.serviceUrl;
+    const unauthorized = { status: 401, jsonBody: { error: "Unauthorized" } };
+    if (!bearer || !isServiceUrl(serviceUrl)) return unauthorized;
+
+    const claims = await this.connectorVerifier
+      .validateAccessToken(bearer[1], {
+        validateServiceUrl: { expectedServiceUrl: serviceUrl },
+      })
+      .catch(() => null);
+    if (
+      claims?.iss !== PUBLIC.tokenIssuer ||
+      claims.aud !== this.appId ||
+      !Number.isFinite(claims.exp) ||
+      !isServiceUrl(claims.serviceurl) ||
+      // Keep the signed path case-sensitive. The SDK ignores a trailing slash.
+      claims.serviceurl.replace(/\/$/, "") !== serviceUrl.replace(/\/$/, "") ||
+      record(body.recipient)?.agenticAppBlueprintId !== undefined
+    )
+      return unauthorized;
+
     await this.initialize();
-    const headers: Record<string, string> = {};
-    request.headers.forEach((value, name) => {
-      headers[name] = value;
-    });
-    const response = await this.app.server.handleRequest({ body, headers });
-    return {
-      status: response.status,
-      jsonBody: response.body,
-    };
+    try {
+      // This host has already authenticated the classic connector request.
+      const server = this.app.server;
+      if (!server.onRequest) throw new Error("TeamsActivityHandlerUnavailable");
+      const response = await server.onRequest({
+        body,
+        token: {
+          appId: this.appId,
+          from: "azure",
+          fromId: typeof claims.sub === "string" ? claims.sub : "",
+          serviceUrl,
+          isExpired: () => false,
+        },
+      });
+      return { status: response.status || 200, jsonBody: response.body };
+    } catch {
+      this.logger.error("Teams SDK operation failed", {
+        code: "TeamsSdkFailure",
+      });
+      return { status: 500, jsonBody: { error: "Internal server error" } };
+    }
   }
 
   private async initialize(): Promise<void> {

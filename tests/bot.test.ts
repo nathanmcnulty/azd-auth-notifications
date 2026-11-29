@@ -40,3 +40,26 @@ test("uses a bounded safe error name and falls back for missing objects", () => 
   assert.equal(classifyBotError({ name: "NetworkError" }), "TeamsNetworkError");
   assert.equal(classifyBotError(undefined), "TeamsBotTurnFailure");
 });
+
+test("prefers a bounded Axios provider code on a synthetic 403", () => {
+  const error = {
+    name: "AxiosError",
+    code: "ERR_BAD_REQUEST",
+    response: {
+      status: 403,
+      data: { error: { code: "BotNotInConversationRoster" } },
+    },
+  };
+  assert.equal(
+    classifyBotError(error),
+    "TeamsHttp403_BotNotInConversationRoster",
+  );
+  for (const code of [
+    "x".repeat(66),
+    "code\n",
+    "https://example.invalid/secret",
+  ]) {
+    error.response.data.error.code = code;
+    assert.equal(classifyBotError(error), "TeamsHttp403_ERR_BAD_REQUEST");
+  }
+});

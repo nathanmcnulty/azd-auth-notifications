@@ -1,5 +1,14 @@
 import type { App } from "@microsoft/teams.apps";
 
+export const fixtureAppId = "33333333-3333-4333-8333-333333333333";
+export const fixtureAuthorization = "Bearer offline-fixture";
+export const fixtureConnectorClaims = {
+  iss: "https://api.botframework.com",
+  aud: fixtureAppId,
+  exp: Math.floor(Date.now() / 1000) + 300,
+  serviceurl: "https://example.invalid",
+};
+
 type TestContext = {
   activity: Record<string, unknown>;
   ref: Record<string, unknown>;
@@ -26,7 +35,7 @@ export function createTestTeamsApp() {
       initializationCalls++;
     },
     server: {
-      async handleRequest(request: { body: unknown }) {
+      async onRequest(request: { body: unknown }) {
         requestCalls++;
         const activity = request.body as Record<string, unknown>;
         await activityHandler({

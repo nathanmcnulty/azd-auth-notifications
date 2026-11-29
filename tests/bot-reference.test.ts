@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import azureFunctions from "@azure/functions";
 import { ManagedIdentityTeamsBot } from "../src/bot.js";
-import { createTestTeamsApp } from "./teams-app-fixture.js";
+import {
+  createTestTeamsApp,
+  fixtureAppId,
+  fixtureAuthorization,
+  fixtureConnectorClaims,
+} from "./teams-app-fixture.js";
 
 const { HttpRequest } = azureFunctions;
 const tenant = "11111111-1111-4111-8111-111111111111";
@@ -86,11 +91,16 @@ function fixture(initial?: unknown) {
   };
   const sdk = createTestTeamsApp();
   const bot = new ManagedIdentityTeamsBot(
-    "33333333-3333-4333-8333-333333333333",
+    fixtureAppId,
     tenant,
     repository,
     { error() {} },
     sdk.app,
+    {
+      async validateAccessToken() {
+        return fixtureConnectorClaims;
+      },
+    },
   );
   return { bot, calls, reads, writtenOwners, stored: () => stored, sdk };
 }
@@ -100,6 +110,7 @@ function input(message: TestActivity) {
     url: "https://example.invalid/messages",
     method: "POST",
     body: { string: JSON.stringify(message) },
+    headers: { authorization: fixtureAuthorization },
   });
 }
 
@@ -144,7 +155,10 @@ for (const scope of [
     if (scope === "missing-user-id") message.from.id = "";
     if (scope === "missing-service-url") message.serviceUrl = "";
     const f = fixture();
-    assert.equal((await f.bot.handle(input(message))).status, 200);
+    assert.equal(
+      (await f.bot.handle(input(message))).status,
+      scope === "missing-service-url" ? 401 : 200,
+    );
     assert.deepEqual(f.calls, []);
     assert.deepEqual(f.reads, []);
   });
