@@ -105,6 +105,21 @@ test("the production ingress rejects a request without authorization before stor
   assert.deepEqual(calls, []);
 });
 
+test("the production Teams SDK selects user-assigned managed identity despite an ambient client secret", () => {
+  const previous = process.env.CLIENT_SECRET;
+  try {
+    process.env.CLIENT_SECRET = "fixture-client-secret";
+    const { bot } = fixture(true);
+    assert.deepEqual(bot["app"].credentials, {
+      clientId: fixtureAppId,
+      tenantId: tenant,
+    });
+  } finally {
+    if (previous === undefined) delete process.env.CLIENT_SECRET;
+    else process.env.CLIENT_SECRET = previous;
+  }
+});
+
 test("the production ingress requires authorization despite SDK environment opt-out", async () => {
   const previous = process.env.DANGEROUSLY_ALLOW_UNAUTHENTICATED_REQUESTS;
   process.env.DANGEROUSLY_ALLOW_UNAUTHENTICATED_REQUESTS = "true";

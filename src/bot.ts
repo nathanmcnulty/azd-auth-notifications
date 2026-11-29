@@ -140,6 +140,8 @@ export class ManagedIdentityTeamsBot {
       new App({
         clientId: this.appId,
         tenantId: this.tenantId,
+        // Suppress the SDK's ambient CLIENT_SECRET fallback so it uses managed identity.
+        clientSecret: "",
         managedIdentityClientId: this.appId,
         messagingEndpoint: "/api/messages",
         dangerouslyAllowUnauthenticatedRequests: false,
