@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  app,
-  HttpRequest,
-  InvocationContext,
-  type HttpHandler,
-} from "@azure/functions";
+import functions, { type HttpHandler } from "@azure/functions";
 import type { Job } from "../src/engine.js";
 import { AzureState } from "../src/state.js";
 import { Graph } from "../src/graph.js";
 import { normalizeAudit } from "../src/core.js";
 
+const { app, HttpRequest, InvocationContext } = functions;
 const tenant = "11111111-1111-4111-8111-111111111111";
 function jwt(tid: string) {
   return `header.${Buffer.from(JSON.stringify({ tid })).toString("base64url")}.signature`;
