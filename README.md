@@ -4,7 +4,7 @@ Notify affected users when a new Microsoft Entra authentication method is regist
 
 ## Status
 
-Initial implementation under dev-tenant validation; not a production-validated release. Azure Communication Services is on the [roadmap](docs/roadmap.md) for both audiences.
+Initial implementation under dev-tenant validation; not a production-validated release.
 
 ## Behavior
 
@@ -21,7 +21,7 @@ A Node.js Azure Function polls Graph audit logs every five minutes and persists 
 
 ## Development
 
-Requires Node.js 22+, PowerShell 7, Azure CLI, Azure Developer CLI, and Bicep via Azure CLI.
+Requires Node.js 22+, PowerShell 7.6+, Azure CLI, Azure Developer CLI, and Bicep via Azure CLI.
 
     npm ci
     npm test
