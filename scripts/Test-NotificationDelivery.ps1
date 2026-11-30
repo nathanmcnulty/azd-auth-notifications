@@ -40,7 +40,11 @@ try {
     if ($Channel) { $requestBody.channel = $Channel }
     $result = Invoke-RestMethod -Method POST -Uri "$functionUrl/api/test-delivery" -Headers $headers -ContentType 'application/json' -Body ($requestBody | ConvertTo-Json) -TimeoutSec 90
     $result
-    if (@($result.deliveries).Count -eq 0 -or @($result.deliveries | Where-Object status -NE 'accepted').Count -gt 0) { throw ('Delivery routes not accepted: ' + (($result.deliveries | ForEach-Object { $codeProperty = $_.PSObject.Properties['code']; $code = if ($codeProperty) { $codeProperty.Value } else { 'none' }; "$($_.status):$code" }) -join ', ')) }
+    $plannedCount = $result.PSObject.Properties['plannedCount']
+    if (-not $plannedCount -or $plannedCount.Value -le 0 -or @($result.deliveries).Count -ne $plannedCount.Value) {
+        throw 'Delivery route accounting is incomplete. Review the synthetic delivery records.'
+    }
+    if (@($result.deliveries | Where-Object status -NE 'accepted').Count -gt 0) { throw ('Delivery routes not accepted: ' + (($result.deliveries | ForEach-Object { $codeProperty = $_.PSObject.Properties['code']; $code = if ($codeProperty) { $codeProperty.Value } else { 'none' }; "$($_.status):$code" }) -join ', ')) }
     Write-Host 'All selected routes were accepted by their provider. Confirm recipient receipt separately.'
 }
 finally {

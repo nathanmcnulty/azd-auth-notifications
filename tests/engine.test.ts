@@ -20,7 +20,9 @@ class Memory implements State {
     this.cp = v;
   }
   async add(job: Job) {
-    if (!this.jobs.has(job.key)) this.jobs.set(job.key, { ...job });
+    if (this.jobs.has(job.key)) return false;
+    this.jobs.set(job.key, { ...job });
+    return true;
   }
   async *pending() {
     for (const job of this.jobs.values())
@@ -70,8 +72,20 @@ test("overlap and restart preserve deduplication, provider acceptance stops repe
     start: "2026-09-13T01:00:00.000Z",
     cursor: "2026-09-13T01:00:00.000Z",
   };
-  await collect(cfg(), s, reader, new Date("2026-09-13T01:02:00Z"));
-  await collect(cfg(), s, reader, new Date("2026-09-13T01:03:00Z"));
+  const queued = await collect(
+    cfg(),
+    s,
+    reader,
+    new Date("2026-09-13T01:02:00Z"),
+  );
+  const replayed = await collect(
+    cfg(),
+    s,
+    reader,
+    new Date("2026-09-13T01:03:00Z"),
+  );
+  assert.equal(queued, 1);
+  assert.equal(replayed, 0);
   assert.equal(s.jobs.size, 1);
   let sent = 0;
   await dispatch(cfg(), s, async () => {
@@ -190,4 +204,29 @@ test("disabled collection does not read or send", async () => {
     0,
   );
   assert.equal(s.cp, undefined);
+});
+
+test("suppressed jobs consume the claim budget without provider attempts", async () => {
+  const state = new Memory();
+  const config = cfg();
+  await collect(config, state, reader, new Date("2026-09-13T01:00:00Z"));
+  await collect(
+    config,
+    state,
+    {
+      async *audits() {
+        yield [event, { ...event, id: "audit-2" }, { ...event, id: "audit-3" }];
+      },
+    },
+    new Date("2026-09-13T01:02:00Z"),
+  );
+
+  const send = async () => assert.fail("Suppressed jobs must not be sent");
+  const removed = { ...config, pilotUserIds: [] };
+  const attempted = await dispatch(removed, state, send, 2);
+  assert.equal(attempted, 0);
+  assert.deepEqual(
+    [...state.jobs.values()].map((job) => job.status),
+    ["suppressed", "suppressed", "pending"],
+  );
 });
