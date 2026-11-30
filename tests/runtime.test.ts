@@ -316,11 +316,13 @@ test("an omitted synthetic pilot route fails the request without a resend", asyn
   const admin = "22222222-2222-4222-8222-222222222222";
   t.mock.method(app, "timer", () => {});
   let handler: HttpHandler | undefined;
+  let healthHandler: HttpHandler | undefined;
   t.mock.method(
     app,
     "http",
     (name: string, options: { handler: HttpHandler }) => {
       if (name === "testDelivery") handler = options.handler;
+      if (name === "health") healthHandler = options.handler;
     },
   );
   t.mock.property(process, "env", {
@@ -371,6 +373,21 @@ test("an omitted synthetic pilot route fails the request without a resend", asyn
   );
 
   await import("../src/index.js");
+  assert.ok(healthHandler);
+  const health = await healthHandler(
+    new HttpRequest({
+      method: "GET",
+      url: "https://synthetic.example.invalid/api/health",
+    }),
+    new InvocationContext(),
+  );
+  assert.ok("jsonBody" in health);
+  assert.deepEqual(health.jsonBody, {
+    status: "ready",
+    collectionEnabled: false,
+    testDeliveryRouteAccounting: "v1",
+    version: "0.1.0",
+  });
   assert.ok(handler);
   const response = await handler(
     new HttpRequest({

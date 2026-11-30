@@ -213,6 +213,7 @@ app.http("health", {
     jsonBody: {
       status: "ready",
       collectionEnabled: config.enabled,
+      testDeliveryRouteAccounting: "v1",
       version: "0.1.0",
     },
   }),

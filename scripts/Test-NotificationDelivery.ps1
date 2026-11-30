@@ -36,15 +36,27 @@ try {
     if ($health.status -ne 'ready') { throw 'Function is not ready.' }
     if ($HealthOnly) { $health; return }
     if ($health.collectionEnabled) { throw 'Pause collection before running a synthetic delivery test.' }
+    $capability = $health.PSObject.Properties['testDeliveryRouteAccounting']
+    if (-not $capability -or $capability.Value -isnot [string] -or $capability.Value -cne 'v1') {
+        throw 'The Function does not advertise supported pilot route accounting. No test delivery was requested.'
+    }
+    $reviewGuidance = 'Review the synthetic delivery records and provider evidence before considering another test. Do not rerun based on this result.'
     $requestBody = @{ userId = $UserId.Guid }
     if ($Channel) { $requestBody.channel = $Channel }
-    $result = Invoke-RestMethod -Method POST -Uri "$functionUrl/api/test-delivery" -Headers $headers -ContentType 'application/json' -Body ($requestBody | ConvertTo-Json) -TimeoutSec 90
-    $result
-    $plannedCount = $result.PSObject.Properties['plannedCount']
-    if (-not $plannedCount -or $plannedCount.Value -le 0 -or @($result.deliveries).Count -ne $plannedCount.Value) {
-        throw 'Delivery route accounting is incomplete. Review the synthetic delivery records.'
+    try {
+        $result = Invoke-RestMethod -Method POST -Uri "$functionUrl/api/test-delivery" -Headers $headers -ContentType 'application/json' -Body ($requestBody | ConvertTo-Json) -TimeoutSec 90
     }
-    if (@($result.deliveries | Where-Object status -NE 'accepted').Count -gt 0) { throw ('Delivery routes not accepted: ' + (($result.deliveries | ForEach-Object { $codeProperty = $_.PSObject.Properties['code']; $code = if ($codeProperty) { $codeProperty.Value } else { 'none' }; "$($_.status):$code" }) -join ', ')) }
+    catch {
+        Write-Warning $reviewGuidance
+        throw
+    }
+    $result
+    $plannedCount = if ($null -ne $result) { $result.PSObject.Properties['plannedCount'] }
+    $deliveries = if ($null -ne $result) { $result.PSObject.Properties['deliveries'] }
+    if (-not $plannedCount -or $plannedCount.Value -le 0 -or -not $deliveries -or @($deliveries.Value).Count -ne $plannedCount.Value) {
+        throw "Delivery route accounting is incomplete. $reviewGuidance"
+    }
+    if (@($result.deliveries | Where-Object status -NE 'accepted').Count -gt 0) { throw ("$reviewGuidance Delivery routes not accepted: " + (($result.deliveries | ForEach-Object { $codeProperty = $_.PSObject.Properties['code']; $code = if ($codeProperty) { $codeProperty.Value } else { 'none' }; "$($_.status):$code" }) -join ', ')) }
     Write-Host 'All selected routes were accepted by their provider. Confirm recipient receipt separately.'
 }
 finally {
