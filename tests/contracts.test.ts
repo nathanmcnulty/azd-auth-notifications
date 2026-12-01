@@ -1,9 +1,69 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import {
   toNotificationDeliveryResult,
   toNotificationEnvelope,
 } from "../src/contracts.js";
+
+test("predicts Teams resources when either channel CSV selects Teams", async (t) => {
+  const bicep = process.env.BICEP_CLI;
+  if (!bicep) {
+    t.skip("Set BICEP_CLI to a Bicep CLI with snapshot support");
+    return;
+  }
+  const run = promisify(execFile);
+  const directory = await mkdtemp(join(tmpdir(), "auth-notifications-bicep-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const file of ["main.bicep", "resources.bicep"]) {
+    await copyFile(
+      new URL(`../infra/${file}`, import.meta.url),
+      join(directory, file),
+    );
+  }
+
+  const cases = [
+    { name: "user", user: "EMAIL, Teams ", admin: "email", enabled: true },
+    { name: "admin", user: "email", admin: " tEaMs , EMAIL", enabled: true },
+    { name: "email-only", user: " EMAIL ", admin: " email ", enabled: false },
+  ];
+  for (const { name, user, admin, enabled } of cases) {
+    const parameters = join(directory, `${name}.bicepparam`);
+    await writeFile(
+      parameters,
+      `using './main.bicep'
+param environmentName = 'offline-test'
+param location = 'westus2'
+param tenantId = '11111111-1111-1111-1111-111111111111'
+param userChannels = '${user}'
+param adminChannels = '${admin}'
+`,
+    );
+    await run(bicep, ["snapshot", parameters, "--mode", "overwrite"], {
+      timeout: 15_000,
+    });
+    const snapshot = JSON.parse(
+      await readFile(join(directory, `${name}.snapshot.json`), "utf8"),
+    ) as { predictedResources: { type: string }[] };
+    const botResources = snapshot.predictedResources
+      .map(({ type }) => type)
+      .filter((type) => type.startsWith("Microsoft.BotService/"));
+    assert.deepEqual(
+      botResources.sort(),
+      enabled
+        ? [
+            "Microsoft.BotService/botServices",
+            "Microsoft.BotService/botServices/channels",
+          ]
+        : [],
+      name,
+    );
+  }
+});
 
 const environment = {
   name: "auth-notifications-dev",
