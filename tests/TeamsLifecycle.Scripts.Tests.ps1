@@ -134,6 +134,37 @@ Describe 'Teams lifecycle scripts with fake commands' {
         $global:FakeGraphCalls = [Collections.Generic.List[string]]::new()
     }
 
+    It 'packages a 32x32 white outline glyph on a transparent background' -Skip:(-not $IsWindows) {
+        $global:FakeEnvironment.TEAMS_BOT_APP_ID = $clientId
+        $outputPath = Join-Path $TestDrive 'generated.zip'
+        & (Join-Path $repositoryRoot 'scripts/New-TeamsAppPackage.ps1') -OutputPath $outputPath
+
+        $expandedPath = Join-Path $TestDrive 'generated'
+        Expand-Archive -LiteralPath $outputPath -DestinationPath $expandedPath
+        $manifest = Get-Content -LiteralPath (Join-Path $expandedPath 'manifest.json') -Raw | ConvertFrom-Json
+        $manifest.icons.outline | Should -BeExactly 'outline.png'
+
+        $outline = [Drawing.Bitmap]::new((Join-Path $expandedPath $manifest.icons.outline))
+        try {
+            $outline.RawFormat.Guid | Should -Be ([Drawing.Imaging.ImageFormat]::Png.Guid)
+            $outline.Width | Should -Be 32
+            $outline.Height | Should -Be 32
+            $outline.GetPixel(0, 0).A | Should -Be 0
+
+            $whitePixels = 0
+            for ($y = 0; $y -lt $outline.Height; $y++) {
+                for ($x = 0; $x -lt $outline.Width; $x++) {
+                    if ($outline.GetPixel($x, $y).ToArgb() -eq [Drawing.Color]::White.ToArgb()) {
+                        $whitePixels++
+                    }
+                }
+            }
+            $whitePixels | Should -BeGreaterThan 0 -Because 'the outline must contain visible white artwork'
+        } finally {
+            $outline.Dispose()
+        }
+    }
+
     It 'refuses installation while exact removal cleanup is pending' {
         $global:FakeEnvironment.TEAMS_INSTALL_REMOVAL_STATE = New-FakeRemovalState -Phase 'absence-verified'
         $global:FakeGraphHandler = { throw 'Graph must not be called while removal cleanup is pending.' }
