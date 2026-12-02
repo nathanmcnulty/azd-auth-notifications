@@ -71,15 +71,14 @@ function routeId(delivery: Delivery): string {
   return `${delivery.audience}.${delivery.channel}.${recipientHash}`;
 }
 
-function idempotencyKey(
+export function notificationIdempotencyKey(
   eventId: string,
+  eventType: string,
   route: string,
   tenantId: string,
 ): string {
   return createHash("sha256")
-    .update(
-      `${tenantId}\n${AUTHENTICATION_METHOD_EVENT_TYPE}\n${eventId}\n${route}`,
-    )
+    .update(`${tenantId}\n${eventType}\n${eventId}\n${route}`, "utf8")
     .digest("hex");
 }
 
@@ -108,10 +107,17 @@ export function toNotificationEnvelope(
   };
 }
 
+const routeResultStatus = {
+  accepted: "succeeded",
+  alreadyDelivered: "alreadyDelivered",
+  review: "failed",
+  suppressed: "skipped",
+} as const;
+
 export function toNotificationDeliveryResult(
   registration: Registration,
   delivery: Delivery,
-  status: "accepted" | "review" | "suppressed",
+  status: keyof typeof routeResultStatus,
   code: string | undefined,
   environment: NotificationEnvironment,
   recordedAt = new Date().toISOString(),
@@ -123,19 +129,19 @@ export function toNotificationDeliveryResult(
     eventId: registration.id,
     eventType: AUTHENTICATION_METHOD_EVENT_TYPE,
     correlationId: safeCorrelationId(registration),
-    idempotencyKey: idempotencyKey(registration.id, id, environment.tenantId),
+    idempotencyKey: notificationIdempotencyKey(
+      registration.id,
+      AUTHENTICATION_METHOD_EVENT_TYPE,
+      id,
+      environment.tenantId,
+    ),
     route: {
       id,
       audience: delivery.audience,
       transport: delivery.channel === "email" ? "email.graph" : "teams.bot",
     },
-    status:
-      status === "accepted"
-        ? "succeeded"
-        : status === "suppressed"
-          ? "skipped"
-          : "failed",
-    attempt: 1,
+    status: routeResultStatus[status],
+    attempt: status === "alreadyDelivered" ? 0 : 1,
     recordedAt,
     isTest,
     environment,
@@ -145,8 +151,12 @@ export function toNotificationDeliveryResult(
   if (safeProviderCode) result.evidence.providerCode = safeProviderCode;
   if (status === "suppressed") result.skipReason = "suppressedByPolicy";
   if (status === "review") {
+    const destinationUnavailable =
+      (delivery.channel === "email" &&
+        code === "RecipientMailboxUnavailable") ||
+      (delivery.channel === "teams" && code === "TeamsConversationUnavailable");
     result.failure = {
-      category: "unknown",
+      category: destinationUnavailable ? "destinationUnavailable" : "unknown",
       retryable: false,
       ...(safeProviderCode ? { code: safeProviderCode } : {}),
     };
