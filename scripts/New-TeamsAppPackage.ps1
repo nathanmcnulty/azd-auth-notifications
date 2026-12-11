@@ -1,3 +1,4 @@
+#Requires -Version 7.6
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')][string] $AppVersion = '0.1.0',
@@ -26,12 +27,36 @@ $staging = Join-Path ([IO.Path]::GetTempPath()) "auth-notifications-teams-$([gui
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
 function New-TeamsPng {
-    param([Parameter(Mandatory)][string] $Path, [Parameter(Mandatory)][int] $Width, [Parameter(Mandatory)][int] $Height, [Parameter(Mandatory)][System.Drawing.Color] $Color)
+    param(
+        [Parameter(Mandatory)][string] $Path,
+        [Parameter(Mandatory)][int] $Width,
+        [Parameter(Mandatory)][int] $Height,
+        [Parameter(Mandatory)][System.Drawing.Color] $Color,
+        [switch] $DrawOutlineGlyph
+    )
     Add-Type -AssemblyName System.Drawing
     $bitmap = [Drawing.Bitmap]::new($Width, $Height, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     try {
         $graphics.Clear($Color)
+        if ($DrawOutlineGlyph) {
+            $pen = [Drawing.Pen]::new([Drawing.Color]::White, 2)
+            try {
+                # Bell outline and clapper, inset from the transparent edges.
+                $bell = [Drawing.Point[]]@(
+                    [Drawing.Point]::new(7, 22)
+                    [Drawing.Point]::new(10, 17)
+                    [Drawing.Point]::new(10, 12)
+                    [Drawing.Point]::new(13, 8)
+                    [Drawing.Point]::new(19, 8)
+                    [Drawing.Point]::new(22, 12)
+                    [Drawing.Point]::new(22, 17)
+                    [Drawing.Point]::new(25, 22)
+                )
+                $graphics.DrawPolygon($pen, $bell)
+                $graphics.FillEllipse([Drawing.Brushes]::White, 14, 24, 4, 4)
+            } finally { $pen.Dispose() }
+        }
         $bitmap.Save($Path, [Drawing.Imaging.ImageFormat]::Png)
     } finally {
         $graphics.Dispose()
@@ -50,7 +75,7 @@ try {
     $manifest = @{ '$schema' = 'https://developer.microsoft.com/json-schemas/teams/v1.17/MicrosoftTeams.schema.json'; manifestVersion = '1.17'; version = $AppVersion; id = $appId; developer = @{ name = 'Authentication notifications'; websiteUrl = 'https://github.com/nathanmcnulty/azd-auth-notifications'; privacyUrl = $PrivacyUrl; termsOfUseUrl = $TermsOfUseUrl }; name = @{ short = 'Auth notifications'; full = 'Authentication notifications' }; description = @{ short = 'Authentication notification delivery.'; full = 'Delivers authentication notifications in personal chats.' }; icons = @{ outline = 'outline.png'; color = 'color.png' }; accentColor = '#005A9E'; bots = @(@{ botId = $appId; scopes = @('personal'); supportsFiles = $false; isNotificationOnly = $true }); permissions = @('identity'); validDomains = @($hostName) }
     $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $staging 'manifest.json') -Encoding utf8NoBOM
     New-TeamsPng -Path (Join-Path $staging 'color.png') -Width 192 -Height 192 -Color ([System.Drawing.Color]::FromArgb(255, 0, 90, 158))
-    New-TeamsPng -Path (Join-Path $staging 'outline.png') -Width 32 -Height 32 -Color ([System.Drawing.Color]::FromArgb(0, 0, 0, 0))
+    New-TeamsPng -Path (Join-Path $staging 'outline.png') -Width 32 -Height 32 -Color ([System.Drawing.Color]::FromArgb(0, 0, 0, 0)) -DrawOutlineGlyph
     Test-TeamsPng -Path (Join-Path $staging 'color.png') -Width 192 -Height 192 -MustBeTransparent $false
     Test-TeamsPng -Path (Join-Path $staging 'outline.png') -Width 32 -Height 32 -MustBeTransparent $true
     New-Item -ItemType Directory -Path (Split-Path $OutputPath -Parent) -Force | Out-Null

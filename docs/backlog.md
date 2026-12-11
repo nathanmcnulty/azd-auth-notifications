@@ -7,7 +7,7 @@
 - **Repository:** nathanmcnulty/azd-auth-notifications
 - **Source revision:** `c60ef82114cebd7885bed02a726140b21904f5a6`
 - **Captured:** 2026-10-04
-- **Items:** 10
+- **Items:** 11
 
 ## AUTH-001: Reconcile this backlog with current source and active work
 
@@ -113,6 +113,62 @@ Open report captured 2026-10-03 during execution reconciliation. Another code-qu
 **Review and authorization note:**
 
 Review AUTH-010 against the current repository state. Its status or authorization class is not eligible for an actionable generated handoff. Do not claim or execute it without explicit selection, satisfied dependencies, and every required authorization. Never interpret this generated view as approval.
+
+## AUTH-011: Complete the supported authoring and lifecycle test baseline
+
+- **Kind:** maintenance
+- **Priority:** P1
+- **Status:** done
+- **Wave:** 0
+- **Authorization:** local-only
+- **Blocker:** _none_
+- **Claim:** _none_
+
+**Problem:**
+
+Owned authoring entrypoints did not consistently declare PowerShell 7.6, while the lifecycle runner and Windows CI selected Pester 5.7.1.
+
+**Scope:**
+
+- Owned root PowerShell scripts/modules and current prerequisites
+- Windows CI verified runtime and lifecycle runner version selection
+- Contributor validation guidance and source-evidence byte policy
+
+**Acceptance:**
+
+- All owned root PowerShell entrypoints require 7.6+; local and CI lifecycle checks import exact Pester 6.2.0.
+- Preserve every existing lifecycle assertion, no-omission result gate and ownership/removal boundary.
+- Preserve runtime TypeScript, package locks, component/vendor bytes, notification semantics and the separate ACS-removal draft.
+
+**Validation:**
+
+- ./scripts/Test-Repository.ps1
+- Profile the actual Test-TeamsLifecycle.ps1 runner and record runtime, module and complete-result counts.
+- Parse PowerShell; verify canonical permission/backlog schemas, locked component hashes and generated backlog.
+- Check a fresh core.autocrlf=true index export against locked component and permission-source hashes.
+
+**Dependencies:**
+
+- _none_
+
+**Components:**
+
+- deployment-validation
+
+**Sources:**
+
+- https&colon;//github.com/nathanmcnulty/azd-auth-notifications/issues/17
+
+**Evidence:**
+
+- Rechecked current main a8578f8b1f99ca5760f8e470fc6b1169cf763187 and ACS-removal draft &num;16 at 0e265d77b8961de464a5af433f916113ef692cb1 before editing. AUTH-011 is unused in both backlogs. All 13 owned root PowerShell files now declare 7.6 &lpar;12 added guards&rpar;. Windows CI selects the previously reviewed official PowerShell 7.6.6 x64 ZIP with exact SHA-256 and uses exact Pester 6.2.0; the initial runner shell only bootstraps that archive.
+- The complete registered validator passes locally on PowerShell 7.6.6/.NET 10.0.12/Pester 6.2.0, Node 26.7.0/npm 11.19.0&colon; 21/21 lifecycle tests and 55/55 Node tests with zero failures or omissions, TypeScript typecheck/build, Bicep 0.42.1 compile and whitespace checks. A separate profiling invocation passes the same 21 tests in 11.39 seconds total runner wall time. The existing strict PassedCount=TotalCount, failed-block/container and NotRun checks remain byte-identical. CI retains Node 22 for its independent hosted proof.
+- Component locks and vendor bytes remain unchanged, including the immutable upstream deployment-validation 1.1.1 manifest minimum 7.2, explicitly classified as frozen metadata. Source-backed permission metadata changes only hashes after declarations/documentation; LF checkout rules stabilize all affected evidence sources. No tests, TypeScript behavior, permissions, package lock, infrastructure or ACS-removal branch changed. No live authentication, Graph/Azure operation, delivery, Teams installation or tenant cleanup ran; AUTH-002/006/007 live and sample gates remain open.
+- A fresh core.autocrlf=true index export matches every locked component and source-evidence SHA-256, including unchanged Review-Deliveries.ts; scoped LF policy changes no canonical source bytes. All lifecycle acceptance assertions and the existing complete-result gate are retained without a compatibility fallback.
+
+**Review and authorization note:**
+
+Review AUTH-011 against the current repository state. Its status or authorization class is not eligible for an actionable generated handoff. Do not claim or execute it without explicit selection, satisfied dependencies, and every required authorization. Never interpret this generated view as approval.
 
 ## AUTH-009: Adopt deployment-validation 1.1.1 with compatible existing reports
 
@@ -448,7 +504,7 @@ Synced passkeys and administrator registration are not established by current sa
 
 **Evidence:**
 
-- _none_
+- 2026-10-18 bounded read-only inventory in the approved lab tenant&colon; a seven-day directory-audit query for the Add Passkey activity prefix, capped at 50 events, returned four successful Add Passkey &lpar;device-bound&rpar; events and no continuation page. The validation artifact contains only activity/result counts; no raw audit record was added to the repository or artifact files. This supplied no additional observed activity variant; it does not cover administrator activities with different names or older records, prove synced-passkey coverage, or establish global absence. Real sanitized paired/unpaired samples are still required before extending supported methods; AUTH-006 remains proposed. No registration, permission grant or notification send was performed.
 
 **Review and authorization note:**
 
@@ -458,14 +514,11 @@ Review AUTH-006 against the current repository state. Its status or authorizatio
 
 - **Kind:** maintenance
 - **Priority:** P2
-- **Status:** in-progress
+- **Status:** done
 - **Wave:** 2
 - **Authorization:** local-only
 - **Blocker:** _none_
-- **Claim owner:** /root/auth&lowbar;teams&lowbar;lifecycle&lowbar;impl
-- **Claim worktree:** C&colon;&bsol;azd-reconciliation-20261015&bsol;auth-teams-lifecycle
-- **Claim base revision:** `549f5a02443b9c82ada2010a776a6958f76eb036`
-- **Claim started:** 10/15/2026 17&colon;15&colon;47
+- **Claim:** _none_
 
 **Problem:**
 
@@ -507,19 +560,21 @@ Teams lifecycle improvements are requested while central extraction is still def
 - Solution-local lifecycle hardening uses exact opaque catalog and installation receipts. Installer reruns resolve only the recorded personal-installation resource; response-attributed creates checkpoint the exact ID as create-attributed-pending and a visibility retry polls only that ID before recording created. The documented 201 response with no identity becomes create-unattributed. Conflicts, non-policy errors and exhausted policy retries become create-unproven. Both unproven states require explicit adoption as adopted, never created. Ambiguous or foreign resources, tenant/user/catalog/version mismatches and incomplete or uncertain ownership fail closed.
 - Manual removal is limited to the exact personal installation with a complete created receipt for the same deployment and pilot. Structured HTTP 404 plus an expected Graph not-found error code is required as absence proof; DNS, timeout and unstructured text are rejected. An exact tenant/deployment-bound checkpoint progresses from delete-pending to absence-verified, allowing interrupted local receipt cleanup to resume without another delete. The installer refuses to run until that cleanup finishes, and recovery refuses any newly substituted receipt. Adopted or unproven installations and every tenant-wide catalog object are retained. No Microsoft authentication, Graph/Azure operation, assignment, send, resource mutation or delivery claim was performed; shared extraction remains deferred pending two real consumer delivery proofs.
 - Registered offline validation passed with 64-bit PowerShell 7.6.6 and Pester 5.7.1&colon; 21/21 lifecycle tests, 55/55 Node tests, npm audit with zero vulnerabilities, TypeScript build, pinned Bicep 0.46.1 compilation and Git whitespace checks. Permission/backlog schemas, generated Markdown and PowerShell parsing also pass.
+- 2026-10-18 reconciliation&colon; the lifecycle implementation was merged as PR &num;14 &lpar;merge 8abd6fc1ef3df67a150fad1d4f1cd633596048b4&rpar;, was retained in main at a8578f8b1f99ca5760f8e470fc6b1169cf763187, and remains in supported-baseline draft &num;18 at f578bfadc197c12298e8b6213da78de6c0ea18ba. The old implementation worktree is absent from current worktree inventory and its agent claim is stale. Clear that claim and complete this bounded source-preparation item; no implementation, permissions or deployed state change.
+- 2026-10-18 registered lifecycle validation on PowerShell 7.6.6/.NET 10.0.12/Pester 6.2.0 passes all 21 tests without omissions. Existing actual-script and module fixtures cover exact catalog/installation propagation retries, foreign installations, tenant mismatch, attributed versus adopted ownership, delete/readback ordering and interrupted receipt-cleanup recovery. All six hosted checks passed on the historical baseline draft head f578bfadc197c12298e8b6213da78de6c0ea18ba, including both registered validation jobs. Source preparation is complete; AUTH-002 real registration/recipient-visible delivery and the two-consumer proof required before shared extraction remain open. No authentication, Graph/Azure operation, installation, removal or send ran during this reconciliation.
 
 **Review and authorization note:**
 
 Review AUTH-007 against the current repository state. Its status or authorization class is not eligible for an actionable generated handoff. Do not claim or execute it without explicit selection, satisfied dependencies, and every required authorization. Never interpret this generated view as approval.
 
-## AUTH-003: Design Azure Communication Services transport for both audiences
+## AUTH-003: Withdrawn&colon; Design Azure Communication Services transport for both audiences
 
 - **Kind:** discovery
 - **Priority:** P2
-- **Status:** blocked
+- **Status:** deferred
 - **Wave:** 3
 - **Authorization:** local-only
-- **Blocker:** Microsoft has announced standalone ACS retirement on 2028-09-30 with onboarding restrictions beginning 2026-10-23. ACS is not asserted to be unavailable today, but accepting its finite lifecycle and migration cost requires an explicit product decision; a replacement-provider decision is also required before transport, permission or state design can satisfy the original acceptance.
+- **Blocker:** _none_
 - **Claim:** _none_
 
 **Problem:**
@@ -560,6 +615,8 @@ ACS is requested in the legacy roadmap but transport, destinations and operation
 - The retirement assessment in docs/acs-transport-design.md reviewed Microsoft&#39;s official ACS retirement notice on 2026-10-15&colon; standalone ACS retirement is announced for 2028-09-30, with Email and SMS explicitly impacted and onboarding restrictions beginning 2026-10-23.
 - No ACS dependency is added. Existing Graph email and Teams routes remain unchanged; no ACS resource, phone number, domain, role, Event Grid subscription, secret, authentication, provider request or recipient delivery was performed.
 - A replacement SMS provider has not been selected. Approved recipient authority, independent audience choices, stable logical-route deduplication and provider-attempt evidence remain required before a future provider can satisfy the original acceptance.
+- Maintainer decision on 2026-10-15&colon; withdraw this unimplemented transport proposal and remove the option and current design references. No replacement provider is requested. This deferred record retains the original acceptance and historical assessment for audit; it does not schedule future implementation.
+- The removed assessment remains in Git history at https&colon;//github.com/nathanmcnulty/azd-auth-notifications/blob/a8578f8b1f99ca5760f8e470fc6b1169cf763187/docs/acs-transport-design.md. The supported Graph email and personal Teams routes, runtime, infrastructure, environment variables, managed-component pins and granted-permission declarations are unchanged.
 
 **Review and authorization note:**
 

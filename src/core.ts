@@ -216,9 +216,7 @@ function parseChannels(
     }
     throw new Error(`${name} must include at least one channel.`);
   }
-  const values = value
-    .split(",")
-    .map((item) => item.trim().toLocaleLowerCase());
+  const values = value.split(",").map((item) => item.trim().toLowerCase());
   if (values.some((item) => item !== "email" && item !== "teams")) {
     throw new Error(`${name} supports only email and teams.`);
   }
