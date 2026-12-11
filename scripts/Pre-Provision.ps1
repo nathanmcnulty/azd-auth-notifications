@@ -68,7 +68,7 @@ if (($userChannels + ',' + $adminChannels) -match '(^|,)email(,|$)' -and -not (G
     Set-EnvironmentValue 'EMAIL_SENDER_USER_ID' (Read-Host 'Email sender Entra user object ID').Trim()
     Assert-GuidList 'EMAIL_SENDER_USER_ID' (Get-EnvironmentValue 'EMAIL_SENDER_USER_ID')
 }
-foreach ($name in @('AZURE_TENANT_ID', 'USER_CHANNELS', 'ADMIN_CHANNELS', 'ADMIN_USER_IDS', 'PILOT_USER_IDS', 'ALL_USERS', 'COLLECTION_ENABLED', 'EMAIL_SENDER_USER_ID', 'HELPDESK_TEXT', 'AUDIT_OVERLAP_MINUTES')) {
+foreach ($name in @('AZURE_TENANT_ID', 'USER_CHANNELS', 'ADMIN_CHANNELS', 'ADMIN_USER_IDS', 'PILOT_USER_IDS', 'ALL_USERS', 'COLLECTION_ENABLED', 'EMAIL_SENDER_USER_ID', 'HELPDESK_TEXT', 'AUDIT_OVERLAP_MINUTES', 'TERMINAL_PAYLOAD_RETENTION_DAYS')) {
     [Environment]::SetEnvironmentVariable($name, (Get-EnvironmentValue $name), 'Process')
 }
 & node --import tsx --input-type=module --eval "import { parseConfig } from './src/core.ts'; parseConfig(process.env);"

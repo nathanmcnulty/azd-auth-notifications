@@ -18,7 +18,8 @@ param auditOverlapMinutes int = 60
 @minValue(0)
 @maxValue(36500)
 param terminalPayloadRetentionDays int = 0
-var teamsBotEnabled = contains(split('${userChannels},${adminChannels}', ','), 'teams')
+var channels = map(split('${userChannels},${adminChannels}', ','), channel => toLower(trim(channel)))
+var teamsBotEnabled = contains(channels, 'teams')
 
 var resourceToken = toLower(uniqueString(subscription().id, environmentName))
 var resourceGroupName = 'rg-${environmentName}'
