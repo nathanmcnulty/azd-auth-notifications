@@ -16,10 +16,22 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Install pinned Bicep for snapshot tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="$RUNNER_TEMP/auth-notifications-bicep"
+          curl --fail --location --silent --show-error --proto '=https' \
+            --output "$compiler" 'https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64'
+          printf '%s  %s\n' '0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5' "$compiler" | sha256sum --check
+          chmod 0755 "$compiler"
+          "$compiler" --version
       - run: npm ci
       - run: npm test
+        env:
+          BICEP_CLI: ${{ runner.temp }}/auth-notifications-bicep
       - run: npm run build
-      - run: az bicep build --file infra/main.bicep --stdout > /dev/null
+      - run: '"$RUNNER_TEMP/auth-notifications-bicep" build infra/main.bicep --stdout > /dev/null'
       - run: git diff --check
       - run: npm audit --omit=dev --audit-level=high
   powershell:
