@@ -154,6 +154,39 @@ test("validates delivery configuration and its pilot safety boundary", () => {
   assert.deepEqual(noAdminChannels.adminChannels, []);
 });
 
+test("normalizes channel CSV independently for user and admin delivery", () => {
+  const registration = normalizeAudit(audit())!;
+  const cases = [
+    { user: "EMAIL, Teams ", admin: "email", teamsAudience: "user" },
+    { user: "email", admin: " tEaMs , EMAIL", teamsAudience: "admin" },
+    { user: " EMAIL ", admin: " email ", teamsAudience: undefined },
+  ];
+
+  for (const { user, admin, teamsAudience } of cases) {
+    const deliveries = planDeliveries(
+      registration,
+      config({
+        USER_CHANNELS: user,
+        ADMIN_CHANNELS: admin,
+        ADMIN_USER_IDS: ADMIN_ID,
+      }),
+    );
+
+    assert.deepEqual(
+      deliveries
+        .filter((delivery) => delivery.channel === "teams")
+        .map((delivery) => delivery.audience),
+      teamsAudience ? [teamsAudience] : [],
+    );
+    assert.deepEqual(
+      deliveries
+        .filter((delivery) => delivery.channel === "email")
+        .map((delivery) => delivery.audience),
+      ["user", "admin"],
+    );
+  }
+});
+
 test("plans in-scope user and admin deliveries without duplicate recipient-channel sends", () => {
   const registration = normalizeAudit(audit())!;
   const deliveries = planDeliveries(
