@@ -129,14 +129,23 @@ export class AzureState implements State {
       "Replace",
     );
   }
-  async deleteConversation(userId: string) {
+  async deleteConversation(userId: string, conversationId: string) {
+    const owner = userId.toLowerCase();
+    const rowKey = `conversation-${hash(owner)}`;
+    const entity = await this.get(rowKey);
+    if (!entity || typeof entity.reference !== "string" ||
+      !entity.etag || entity.etag.trim() === "" || entity.etag.trim() === "*") return;
+    const reference = JSON.parse(entity.reference) as {
+      user?: { aadObjectId?: unknown };
+      conversation?: { id?: unknown; tenantId?: unknown };
+    } | null;
+    if (reference?.user?.aadObjectId !== owner ||
+      reference.conversation?.id !== conversationId ||
+      reference.conversation?.tenantId !== this.tenantId.toLowerCase()) return;
     try {
-      await this.table.deleteEntity(
-        this.tenantId,
-        `conversation-${hash(userId.toLowerCase())}`,
-      );
+      await this.table.deleteEntity(this.tenantId, rowKey, { etag: entity.etag });
     } catch (e) {
-      if (status(e) !== 404) throw e;
+      if (status(e) !== 404 && status(e) !== 412) throw e;
     }
   }
   async compactTerminalPayloads(
