@@ -4,7 +4,7 @@ import type { TableClient } from "@azure/data-tables";
 
 import type { Job } from "../src/engine.js";
 import { compactTerminalPayloads } from "../src/retention.js";
-import { createDeliveryEntity, deliveryRowKey } from "../src/state.js";
+import { AzureState, createDeliveryEntity, deliveryRowKey } from "../src/state.js";
 
 const TENANT_ID = "11111111-1111-1111-1111-111111111111";
 const CUTOFF = new Date("2026-10-01T00:00:00.000Z");
@@ -13,6 +13,27 @@ const COMPACTED_AT = new Date("2026-10-03T00:00:00.000Z");
 function storageError(statusCode: number) {
   return Object.assign(new Error(`Storage${statusCode}`), { statusCode });
 }
+
+test("conversation removal targets only the bound row and protects a replacement on ETag conflict", async () => {
+  const owner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const reference = { user: { aadObjectId: owner }, conversation: { id: "current", tenantId: TENANT_ID } };
+  const calls: unknown[][] = [];
+  const state = Object.create(AzureState.prototype) as AzureState;
+  Object.assign(state, {
+    tenantId: TENANT_ID,
+    table: {
+      async getEntity() { return { reference: JSON.stringify(reference), etag: '"reviewed-version"' }; },
+      async deleteEntity(...args: unknown[]) {
+        calls.push(args);
+        throw storageError(412);
+      },
+    },
+  });
+  await state.deleteConversation(owner, "previous");
+  assert.deepEqual(calls, []);
+  await state.deleteConversation(owner, "current");
+  assert.deepEqual(calls, [[TENANT_ID, `conversation-${deliveryRowKey(owner)}`, { etag: '"reviewed-version"' }]]);
+});
 
 function candidate(
   rowKey: string,
