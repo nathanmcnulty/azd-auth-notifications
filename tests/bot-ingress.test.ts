@@ -1,7 +1,4 @@
-import {
-  ConfidentialClientApplication,
-  ManagedIdentityApplication,
-} from "@azure/msal-node";
+import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import test from "node:test";
 import azureFunctions from "@azure/functions";
@@ -117,6 +114,16 @@ test("the production Teams SDK selects user-assigned managed identity despite an
     assert.deepEqual(bot["app"].credentials, {
       clientId: fixtureAppId,
       tenantId: tenant,
+    });
+    const require = createRequire(import.meta.url);
+    // The Teams SDK uses the CommonJS MSAL export, distinct from the ESM class.
+    const requireFromSdk = createRequire(
+      require.resolve("@microsoft/teams.apps"),
+    );
+    const { ConfidentialClientApplication, ManagedIdentityApplication } =
+      requireFromSdk("@azure/msal-node") as typeof import("@azure/msal-node");
+    t.mock.method(globalThis, "fetch", async () => {
+      assert.fail("unexpected network access");
     });
     const failure = new Error("inert managed identity failure");
     const managed = t.mock.method(
