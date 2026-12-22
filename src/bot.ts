@@ -18,7 +18,7 @@ interface ConversationRepository {
   init(): Promise<void>;
   getConversation(id: string): Promise<unknown>;
   putConversation(id: string, reference: unknown): Promise<void>;
-  deleteConversation(id: string): Promise<void>;
+  deleteConversation(id: string, conversationId: string): Promise<void>;
 }
 interface Logger {
   error(message: string, properties?: unknown): void;
@@ -168,14 +168,15 @@ export class ManagedIdentityTeamsBot {
     ) as Partial<ConversationReference> | undefined;
     if (
       !reference ||
-      !nonemptyString(reference.serviceUrl) ||
+      !isServiceUrl(reference.serviceUrl) ||
       reference.channelId !== "msteams" ||
       reference.conversation?.conversationType !== "personal" ||
       reference.conversation.isGroup === true ||
       !nonemptyString(reference.conversation.id) ||
       normalizedUuid(reference.conversation.tenantId) !== this.tenantId ||
       normalizedUuid(reference.user?.aadObjectId) !== owner ||
-      !nonemptyString(reference.user?.id)
+      !nonemptyString(reference.user?.id) ||
+      !nonemptyString(reference.bot?.id)
     )
       throw new PermanentDeliveryError("TeamsConversationUnavailable");
     await this.initialize();
@@ -183,8 +184,16 @@ export class ManagedIdentityTeamsBot {
       const client = this.app.api.fromServiceUrl({
         serviceUrl: reference.serviceUrl,
       });
-      const message: IMessageActivityInput = {
+      const message: IMessageActivityInput &
+        Pick<Activity, "from" | "conversation"> = {
         type: "message",
+        from: { id: reference.bot.id, role: "bot" },
+        conversation: {
+          id: reference.conversation.id,
+          conversationType: "personal",
+          isGroup: false,
+          tenantId: this.tenantId,
+        },
         attachments: [
           {
             contentType: "application/vnd.microsoft.card.adaptive",
@@ -281,19 +290,23 @@ export class ManagedIdentityTeamsBot {
       return;
 
     const ownerObjectId = normalizedUuid(from?.aadObjectId);
-    if (!ownerObjectId) return;
+    if (!ownerObjectId || !nonemptyString(conversation.id)) return;
     if (
       activity.type === "installationUpdate" &&
       activity.action === "remove"
     ) {
       await this.conversations.init();
-      await this.conversations.deleteConversation(ownerObjectId);
+      await this.conversations.deleteConversation(
+        ownerObjectId,
+        conversation.id,
+      );
       return;
     }
+    const recipient = record(activity.recipient);
     if (
-      !nonemptyString(conversation.id) ||
       !nonemptyString(from?.id) ||
-      !nonemptyString(activity.serviceUrl)
+      !nonemptyString(recipient?.id) ||
+      !isServiceUrl(activity.serviceUrl)
     )
       return;
 
@@ -305,7 +318,8 @@ export class ManagedIdentityTeamsBot {
       ...reference,
       channelId: "msteams",
       serviceUrl: activity.serviceUrl,
-      user: { ...referenceUser, aadObjectId: ownerObjectId },
+      user: { ...referenceUser, id: from.id, aadObjectId: ownerObjectId },
+      bot: { id: recipient.id, role: "bot" },
       conversation: {
         ...referenceConversation,
         id: conversation.id,

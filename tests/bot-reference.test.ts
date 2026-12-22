@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import azureFunctions from "@azure/functions";
+import { App } from "@microsoft/teams.apps";
 import { ManagedIdentityTeamsBot } from "../src/bot.js";
 import {
   createTestTeamsApp,
@@ -71,6 +72,7 @@ function fixture(initial?: unknown) {
   const calls: string[] = [];
   const reads: string[] = [];
   const writtenOwners: string[] = [];
+  const removedConversations: string[] = [];
   const repository = {
     async init() {
       calls.push("init");
@@ -84,7 +86,8 @@ function fixture(initial?: unknown) {
       writtenOwners.push(id);
       stored = value;
     },
-    async deleteConversation(id: string) {
+    async deleteConversation(id: string, conversationId: string) {
+      removedConversations.push(conversationId);
       calls.push("delete");
       writtenOwners.push(id);
     },
@@ -102,7 +105,15 @@ function fixture(initial?: unknown) {
       },
     },
   );
-  return { bot, calls, reads, writtenOwners, stored: () => stored, sdk };
+  return {
+    bot,
+    calls,
+    reads,
+    writtenOwners,
+    removedConversations,
+    stored: () => stored,
+    sdk,
+  };
 }
 
 function input(message: TestActivity) {
@@ -136,6 +147,7 @@ for (const scope of [
   "conversation-tenant-malformed",
   "missing-conversation-id",
   "missing-user-id",
+  "missing-bot-id",
   "missing-service-url",
 ]) {
   test(`authenticated capture rejects ${scope} before storage`, async () => {
@@ -153,6 +165,7 @@ for (const scope of [
       message.conversation.tenantId = "invalid";
     if (scope === "missing-conversation-id") message.conversation.id = "";
     if (scope === "missing-user-id") message.from.id = "";
+    if (scope === "missing-bot-id") message.recipient.id = "";
     if (scope === "missing-service-url") message.serviceUrl = "";
     const f = fixture();
     assert.equal(
@@ -172,8 +185,20 @@ for (const valid of [true, false]) {
     await f.bot.handle(input(message));
     assert.deepEqual(f.calls, valid ? ["init", "delete"] : []);
     assert.deepEqual(f.writtenOwners, valid ? [owner] : []);
+    assert.deepEqual(
+      f.removedConversations,
+      valid ? ["fixture-conversation"] : [],
+    );
   });
 }
+
+test("installation removal without a conversation ID cannot touch storage", async () => {
+  const message = { ...activity(), action: "remove" };
+  message.conversation.id = "";
+  const f = fixture();
+  await f.bot.handle(input(message));
+  assert.deepEqual(f.calls, []);
+});
 
 test("captured reference sends an Adaptive Card to its conversation ID", async () => {
   const f = fixture();
@@ -189,6 +214,8 @@ test("captured reference sends an Adaptive Card to its conversation ID", async (
   assert.equal(f.sdk.sent[0].serviceUrl, "https://example.invalid");
   assert.deepEqual(JSON.parse(JSON.stringify(f.sdk.sent[0].activity)), {
     type: "message",
+    from: { id: "fixture-bot", role: "bot" },
+    conversation: reference().conversation,
     attachments: [
       {
         contentType: "application/vnd.microsoft.card.adaptive",
@@ -208,6 +235,7 @@ for (const scope of [
   "group",
   "contradictory-group",
   "empty-url",
+  "missing-sender",
   "malformed-id",
 ]) {
   test(`stored ${scope} reference cannot reach provider or change storage`, async () => {
@@ -223,6 +251,7 @@ for (const scope of [
     if (scope === "group") stored.conversation.conversationType = "groupChat";
     if (scope === "contradictory-group") stored.conversation.isGroup = true;
     if (scope === "empty-url") stored.serviceUrl = " ";
+    if (scope === "missing-sender") stored.bot.id = "";
     if (scope === "malformed-id")
       (stored.conversation as unknown as { id: unknown }).id = 42;
     const f = fixture(scope === "missing" ? undefined : stored);
@@ -239,4 +268,102 @@ test("malformed requested owner is refused before a storage read", async () => {
   assert.deepEqual(f.reads, []);
   assert.deepEqual(f.calls, []);
   assert.equal(f.sdk.sent.length, 0);
+});
+
+test("the locked Teams SDK serializes a captured personal sender and conversation", async (t) => {
+  const wire: unknown[] = [];
+  const serviceUrl = activity().serviceUrl;
+  const app = new App({
+    clientId: fixtureAppId,
+    tenantId: tenant,
+    managedIdentityClientId: fixtureAppId,
+    clientSecret: "",
+    client: {
+      interceptors: [
+        {
+          request({ config }) {
+            config.adapter = async (request) => {
+              wire.push({
+                url: request.url,
+                method: request.method,
+                authorization: request.headers.get("Authorization"),
+                body: JSON.parse(request.data as string),
+              });
+              return {
+                config: request,
+                data: { id: "fixture-post" },
+                status: 200,
+                statusText: "OK",
+                headers: {},
+              };
+            };
+            return config;
+          },
+        },
+      ],
+    },
+  });
+  const token = t.mock.method(app.tokenProvider, "getAppToken", async () => ({
+    appId: fixtureAppId,
+    tenantId: tenant,
+    serviceUrl,
+    from: "bot",
+    fromId: fixtureAppId,
+    isExpired: () => false,
+    toString: (): string => "fixture-token",
+  }));
+  let stored: unknown;
+  const bot = new ManagedIdentityTeamsBot(
+    fixtureAppId,
+    tenant,
+    {
+      async init() {},
+      async getConversation(id) {
+        assert.equal(id, owner);
+        return stored;
+      },
+      async putConversation(id, reference) {
+        assert.equal(id, owner);
+        stored = reference;
+      },
+      async deleteConversation() {
+        assert.fail("unexpected removal");
+      },
+    },
+    { error() {} },
+    app,
+    {
+      async validateAccessToken() {
+        return fixtureConnectorClaims;
+      },
+    },
+  );
+  assert.equal((await bot.handle(input(activity()))).status, 200);
+  assert.ok(stored);
+  const card = { type: "AdaptiveCard", version: "1.5", body: [] };
+  await bot.sendToEntraUser(owner, card);
+  assert.equal(token.mock.callCount(), 1);
+  assert.deepEqual(wire, [
+    {
+      url: `${serviceUrl}/v3/conversations/fixture-conversation/activities`,
+      method: "post",
+      authorization: "Bearer fixture-token",
+      body: {
+        type: "message",
+        from: { id: "fixture-bot", role: "bot" },
+        conversation: {
+          id: "fixture-conversation",
+          conversationType: "personal",
+          isGroup: false,
+          tenantId: tenant,
+        },
+        attachments: [
+          {
+            contentType: "application/vnd.microsoft.card.adaptive",
+            content: card,
+          },
+        ],
+      },
+    },
+  ]);
 });

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { TableClient } from "@azure/data-tables";
+import { TableClient } from "@azure/data-tables";
 
 import type { Job } from "../src/engine.js";
 import { compactTerminalPayloads } from "../src/retention.js";
-import { createDeliveryEntity, deliveryRowKey } from "../src/state.js";
+import {
+  AzureState,
+  createDeliveryEntity,
+  deliveryRowKey,
+} from "../src/state.js";
 
 const TENANT_ID = "11111111-1111-1111-1111-111111111111";
 const CUTOFF = new Date("2026-10-01T00:00:00.000Z");
@@ -13,6 +17,105 @@ const COMPACTED_AT = new Date("2026-10-03T00:00:00.000Z");
 function storageError(statusCode: number) {
   return Object.assign(new Error(`Storage${statusCode}`), { statusCode });
 }
+
+test("conversation removal targets only the bound row and protects a replacement on ETag conflict", async () => {
+  const owner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const reference = {
+    user: { aadObjectId: owner },
+    conversation: { id: "current", tenantId: TENANT_ID },
+  };
+  const calls: unknown[][] = [];
+  const state = Object.create(AzureState.prototype) as AzureState;
+  Object.assign(state, {
+    tenantId: TENANT_ID,
+    table: {
+      async getEntity() {
+        return {
+          reference: JSON.stringify(reference),
+          etag: '"reviewed-version"',
+        };
+      },
+      async deleteEntity(...args: unknown[]) {
+        calls.push(args);
+        throw storageError(412);
+      },
+    },
+  });
+  await state.deleteConversation(owner, "previous");
+  assert.deepEqual(calls, []);
+  await state.deleteConversation(owner, "current");
+  assert.deepEqual(calls, [
+    [
+      TENANT_ID,
+      `conversation-${deliveryRowKey(owner)}`,
+      { etag: '"reviewed-version"' },
+    ],
+  ]);
+});
+
+test("locked Tables client serializes a conditional delete and leaves a concurrent replacement intact", async () => {
+  const owner = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const rowKey = `conversation-${deliveryRowKey(owner)}`;
+  const initial = {
+    user: { aadObjectId: owner },
+    conversation: { id: "current", tenantId: TENANT_ID },
+  };
+  let stored = { ...initial };
+  const deletes: Array<{ url: string; etag: string | undefined }> = [];
+  const table = new TableClient(
+    "https://example.invalid",
+    "AuthNotifications",
+    {
+      httpClient: {
+        async sendRequest(request) {
+          assert.equal(new URL(request.url).hostname, "example.invalid");
+          request.headers.set("content-type", "application/json");
+          if (request.method === "GET") {
+            return {
+              request,
+              headers: request.headers,
+              status: 200,
+              bodyAsText: JSON.stringify({
+                PartitionKey: TENANT_ID,
+                RowKey: rowKey,
+                reference: JSON.stringify(stored),
+                "odata.etag": '"prior"',
+              }),
+            };
+          }
+          assert.equal(request.method, "DELETE");
+          deletes.push({
+            url: decodeURIComponent(request.url),
+            etag: request.headers.get("if-match"),
+          });
+          stored = {
+            ...initial,
+            conversation: { ...initial.conversation, id: "replacement" },
+          };
+          return {
+            request,
+            headers: request.headers,
+            status: 412,
+            bodyAsText: "{}",
+          };
+        },
+      },
+    },
+  );
+  const state = Object.create(AzureState.prototype) as AzureState;
+  Object.assign(state, { tenantId: TENANT_ID, table });
+  await state.deleteConversation(owner, "stale");
+  assert.equal(deletes.length, 0);
+  await state.deleteConversation(owner, "current");
+  assert.equal(deletes.length, 1);
+  assert.ok(
+    deletes[0].url.includes(`PartitionKey='${TENANT_ID}',RowKey='${rowKey}'`),
+  );
+  assert.equal(deletes[0].etag, '"prior"');
+  await state.deleteConversation(owner, "current");
+  assert.equal(deletes.length, 1);
+  assert.equal(stored.conversation.id, "replacement");
+});
 
 function candidate(
   rowKey: string,

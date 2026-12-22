@@ -1,3 +1,7 @@
+import {
+  ConfidentialClientApplication,
+  ManagedIdentityApplication,
+} from "@azure/msal-node";
 import assert from "node:assert/strict";
 import test from "node:test";
 import azureFunctions from "@azure/functions";
@@ -105,7 +109,7 @@ test("the production ingress rejects a request without authorization before stor
   assert.deepEqual(calls, []);
 });
 
-test("the production Teams SDK selects user-assigned managed identity despite an ambient client secret", () => {
+test("the production Teams SDK selects user-assigned managed identity despite an ambient client secret", async (t) => {
   const previous = process.env.CLIENT_SECRET;
   try {
     process.env.CLIENT_SECRET = "fixture-client-secret";
@@ -114,6 +118,30 @@ test("the production Teams SDK selects user-assigned managed identity despite an
       clientId: fixtureAppId,
       tenantId: tenant,
     });
+    const failure = new Error("inert managed identity failure");
+    const managed = t.mock.method(
+      ManagedIdentityApplication.prototype,
+      "acquireToken",
+      async () => {
+        throw failure;
+      },
+    );
+    const fallback = t.mock.method(
+      ConfidentialClientApplication.prototype,
+      "acquireTokenByClientCredential",
+      async () => {
+        assert.fail("unexpected client secret fallback");
+      },
+    );
+    await assert.rejects(
+      bot["app"].tokenProvider.getAppToken("https://example.invalid/.default"),
+      (error) => error === failure,
+    );
+    assert.deepEqual(
+      managed.mock.calls.map((call) => call.arguments),
+      [[{ resource: "https://example.invalid" }]],
+    );
+    assert.equal(fallback.mock.callCount(), 0);
   } finally {
     if (previous === undefined) delete process.env.CLIENT_SECRET;
     else process.env.CLIENT_SECRET = previous;
