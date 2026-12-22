@@ -13,7 +13,7 @@ export interface Job extends Delivery {
 export interface State {
   checkpoint(): Promise<{ start: string; cursor: string } | undefined>;
   saveCheckpoint(value: { start: string; cursor: string }): Promise<void>;
-  add(job: Job): Promise<void>;
+  add(job: Job): Promise<boolean>;
   pending(): AsyncIterable<Job>;
   claim(job: Job): Promise<boolean>;
   finish(job: Job, status: string, code?: string): Promise<void>;
@@ -59,12 +59,12 @@ export async function collect(
       )
         continue;
       for (const delivery of planDeliveries(event, config)) {
-        await state.add({
+        const inserted = await state.add({
           ...delivery,
           registration: event,
           status: "pending",
         });
-        count++;
+        if (inserted) count++;
       }
     }
   }
@@ -79,41 +79,43 @@ export async function dispatch(
   onlyKeys?: ReadonlySet<string>,
   onOutcome?: (outcome: DispatchOutcome) => void,
 ): Promise<number> {
-  if (!config.enabled) return 0;
-  let count = 0;
+  if (!config.enabled || limit <= 0) return 0;
+  let claimed = 0;
+  let attempted = 0;
   for await (const job of state.pending()) {
     if (onlyKeys && !onlyKeys.has(job.key)) continue;
     // Re-check the current audience and channel before honoring previously queued work.
-    if (
-      !planDeliveries(job.registration, config).some((d) => d.key === job.key)
-    ) {
-      if (!(await state.claim(job))) continue;
-      await state.finish(job, "suppressed", "DeliveryNoLongerEligible");
-      onOutcome?.({
+    const eligible = planDeliveries(job.registration, config).some(
+      (delivery) => delivery.key === job.key,
+    );
+    if (!(await state.claim(job))) continue;
+    claimed++;
+
+    let outcome: DispatchOutcome;
+    if (!eligible) {
+      outcome = {
         key: job.key,
         status: "suppressed",
         code: "DeliveryNoLongerEligible",
-      });
-      continue;
-    }
-    if (!(await state.claim(job))) continue;
-    try {
-      await send(job);
-    } catch (error) {
-      // Never blindly retry a send that may have reached the provider.
-      const code =
-        error instanceof Error && /^[A-Za-z0-9_:-]{1,80}$/.test(error.message)
-          ? error.message
-          : "DeliveryOutcomeUnknown";
-      await state.finish(job, "review", code);
-      onOutcome?.({ key: job.key, status: "review", code });
-      if (++count >= limit) break;
-      continue;
+      };
+    } else {
+      attempted++;
+      try {
+        await send(job);
+        outcome = { key: job.key, status: "accepted" };
+      } catch (error) {
+        // Never blindly retry a send that may have reached the provider.
+        const code =
+          error instanceof Error && /^[A-Za-z0-9_:-]{1,80}$/.test(error.message)
+            ? error.message
+            : "DeliveryOutcomeUnknown";
+        outcome = { key: job.key, status: "review", code };
+      }
     }
     // A crash/storage failure here leaves 'sending', requiring operator review.
-    await state.finish(job, "accepted");
-    onOutcome?.({ key: job.key, status: "accepted" });
-    if (++count >= limit) break;
+    await state.finish(job, outcome.status, outcome.code);
+    onOutcome?.(outcome);
+    if (claimed >= limit) break;
   }
-  return count;
+  return attempted;
 }

@@ -3,7 +3,8 @@
 param(
     [string[]] $Path = @(
         'tests/TeamsLifecycle.Scripts.Tests.ps1',
-        'tests/TeamsLifecycle.Tests.ps1'
+        'tests/TeamsLifecycle.Tests.ps1',
+        'tests/NotificationDelivery.Scripts.Tests.ps1'
     )
 )
 

@@ -66,7 +66,7 @@ app.timer("registrationNotifications", {
     if (!config.enabled && config.terminalPayloadRetentionDays === 0) return;
     await state.init();
     // Notification work precedes optional detail compaction in each cycle.
-    const delivered = config.enabled ? await dispatch(config, state, send) : 0;
+    const attempted = config.enabled ? await dispatch(config, state, send) : 0;
     const queued = config.enabled ? await collect(config, state, graph) : 0;
     const now = new Date();
     const retention =
@@ -88,7 +88,7 @@ app.timer("registrationNotifications", {
           };
     context.log("Registration notification cycle", {
       queued,
-      attempted: delivered,
+      attempted,
       retentionCompacted: retention.compacted,
       retentionConflicts: retention.conflicts,
       retentionSweepCompleted: retention.sweepCompleted,
@@ -159,37 +159,51 @@ app.http("testDelivery", {
       };
     await state.init();
     for (const job of jobs) await state.add(job);
+    const plannedKeys = new Set(jobs.map((job) => job.key));
     const outcomes: DispatchOutcome[] = [];
     await dispatch(
       effectiveConfig,
       state,
       send,
       jobs.length,
-      new Set(jobs.map((job) => job.key)),
+      plannedKeys,
       (outcome) => outcomes.push(outcome),
     );
+    const observed = new Map(outcomes.map((outcome) => [outcome.key, outcome]));
+    if (
+      outcomes.length !== jobs.length ||
+      observed.size !== plannedKeys.size ||
+      jobs.some((job) => !observed.has(job.key))
+    ) {
+      return {
+        status: 409,
+        jsonBody: {
+          code: "TestDeliveryIncomplete",
+          registrationId: registration.id,
+          plannedCount: jobs.length,
+          observedCount: outcomes.length,
+        },
+      };
+    }
     const environment = contractEnvironment();
     const envelope = toNotificationEnvelope(registration, environment, true);
-    const deliveryResults = jobs.flatMap((job) => {
-      const outcome = outcomes.find((item) => item.key === job.key);
-      return outcome
-        ? [
-            toNotificationDeliveryResult(
-              job.registration,
-              job,
-              outcome.status,
-              outcome.code,
-              environment,
-              undefined,
-              true,
-            ),
-          ]
-        : [];
+    const deliveryResults = jobs.map((job) => {
+      const outcome = observed.get(job.key)!;
+      return toNotificationDeliveryResult(
+        job.registration,
+        job,
+        outcome.status,
+        outcome.code,
+        environment,
+        undefined,
+        true,
+      );
     });
     return {
       status: 200,
       jsonBody: {
         registrationId: registration.id,
+        plannedCount: jobs.length,
         deliveries: outcomes,
         contract: { envelope, deliveries: deliveryResults },
       },
@@ -204,6 +218,7 @@ app.http("health", {
     jsonBody: {
       status: "ready",
       collectionEnabled: config.enabled,
+      testDeliveryRouteAccounting: "v1",
       version: "0.1.0",
     },
   }),
