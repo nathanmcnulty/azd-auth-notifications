@@ -5,17 +5,18 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/*.test.ts && tsx scripts/test-botbuilder-startup.mjs",
     "review:deliveries": "tsx scripts/Review-Deliveries.ts",
     "test:retention-live": "tsx scripts/Test-RetentionState.ts",
     "build": "npm run typecheck && node build.mjs",
-    "format": "prettier --write src tests scripts/*.ts package.json tsconfig.json build.mjs"
+    "format": "prettier --write src tests scripts/*.ts package.json tsconfig.json build.mjs",
+    "postinstall": "node scripts/patch-botbuilder-zod.mjs"
   },
   "dependencies": {
     "@azure/data-tables": "^13.3.0",
     "@azure/functions": "^4.7.2",
     "@azure/identity": "^4.13.2",
-    "botbuilder": "^4.23.3"
+    "botbuilder": "4.23.3"
   },
   "devDependencies": {
     "@types/node": "^22.15.30",
@@ -28,6 +29,14 @@
     "node": ">=22"
   },
   "overrides": {
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "botbuilder": {
+      "axios": "1.23.0",
+      "htmlparser2": "12.0.0"
+    },
+    "htmlparser2": {
+      "domutils": "4.1.0"
+    },
+    "zod": "4.6.6"
   }
 }
