@@ -9,6 +9,7 @@ type JsonObjectResult =
 
 export async function readBoundedJsonObject(
   request: Pick<HttpRequest, "headers" | "body">,
+  options?: { uniqueStringFields: true },
 ): Promise<JsonObjectResult> {
   const invalid = (): JsonObjectResult => ({
     response: {
@@ -58,13 +59,22 @@ export async function readBoundedJsonObject(
       }
       chunks.push(Buffer.from(value));
     }
-    const parsed: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(
-        Buffer.concat(chunks, bytes),
-      ),
+    const raw = new TextDecoder("utf-8", { fatal: true }).decode(
+      Buffer.concat(chunks, bytes),
     );
+    const parsed: unknown = JSON.parse(raw);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
       return invalid();
+    if (options?.uniqueStringFields) {
+      // Only flat string maps qualify. Each member has one key and one
+      // string value. JSON.parse collapses equal keys, including escapes.
+      const strings = raw.match(/"(?:[^"\\]|\\.)*"/g);
+      if (
+        !Object.values(parsed).every((value) => typeof value === "string") ||
+        strings?.length !== 2 * Object.keys(parsed).length
+      )
+        return invalid();
+    }
     return { body: parsed as Record<string, unknown> };
   } catch {
     return invalid();

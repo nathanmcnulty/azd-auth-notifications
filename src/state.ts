@@ -72,6 +72,23 @@ export class AzureState implements State {
   async add(job: Job) {
     return createDeliveryEntity(this.table, this.tenantId, job);
   }
+  // A proof is never queue work. One conditional insert owns the attempt.
+  async reserveProof(job: Job) {
+    const now = new Date().toISOString();
+    const result = await this.table.createEntity({
+      partitionKey: this.tenantId,
+      rowKey: deliveryRowKey(job.key),
+      kind: "delivery",
+      status: "sending",
+      createdAt: now,
+      attemptedAt: now,
+      payload: JSON.stringify(job),
+    });
+    const tag = result.etag;
+    if (typeof tag !== "string" || !tag.trim() || tag.trim() === "*")
+      throw Error("StateEtagUnavailable");
+    job.etag = tag;
+  }
   async *pending(): AsyncGenerator<Job> {
     for await (const e of this.table.listEntities({
       queryOptions: {
@@ -100,9 +117,14 @@ export class AzureState implements State {
       throw e;
     }
   }
-  async finish(job: Job, deliveryStatus: string, code = "") {
+  async finish(
+    job: Job,
+    deliveryStatus: string,
+    code = "",
+    requireConfirmation = false,
+  ) {
     if (!job.etag) throw Error("StateEtagUnavailable");
-    await this.table.updateEntity(
+    const result = await this.table.updateEntity(
       {
         partitionKey: this.tenantId,
         rowKey: deliveryRowKey(job.key),
@@ -113,6 +135,14 @@ export class AzureState implements State {
       "Merge",
       { etag: job.etag },
     );
+    if (
+      requireConfirmation &&
+      (typeof result.etag !== "string" ||
+        !result.etag.trim() ||
+        result.etag.trim() === "*" ||
+        result.etag === job.etag)
+    )
+      throw Error("StateCompletionUnconfirmed");
   }
   async getConversation(userId: string) {
     const e = await this.get(`conversation-${hash(userId.toLowerCase())}`);

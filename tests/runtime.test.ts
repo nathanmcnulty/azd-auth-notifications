@@ -386,6 +386,7 @@ test("an omitted synthetic pilot route fails the request without a resend", asyn
     status: "ready",
     collectionEnabled: false,
     testDeliveryRouteAccounting: "v1",
+    adminProof: "v1",
     version: "0.1.0",
   });
   assert.ok(handler);

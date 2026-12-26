@@ -8,6 +8,9 @@ import { AzureCliCredential, type TokenCredential } from "@azure/identity";
 import {
   applyReviewDecision,
   listReviewDeliveries,
+  lookupSending,
+  validateSendingLookup,
+  type SendingLookup,
   reviewActorFromAccessToken,
   validateAzureAccountContext,
 } from "../src/review.js";
@@ -23,6 +26,7 @@ export interface ReviewCliArguments {
   tableEndpoint: string;
   tableName: string;
   limit: number;
+  sending?: SendingLookup;
   continuationToken?: string;
   action?: "accept" | "suppress" | "requeue";
   deliveryRowKey?: string;
@@ -83,6 +87,9 @@ export function parseReviewArguments(argv: string[]): ReviewCliArguments {
     "--table-endpoint",
     "--table-name",
     "--limit",
+    "--sending-registration-id",
+    "--channel",
+    "--recipient-id",
     "--continuation-token",
     "--action",
     "--delivery-row-key",
@@ -95,6 +102,25 @@ export function parseReviewArguments(argv: string[]): ReviewCliArguments {
   if ([...options.keys()].some((name) => !known.has(name))) {
     throw new Error("ReviewArgumentsInvalid");
   }
+  const lookup = [
+    "--sending-registration-id",
+    "--channel",
+    "--recipient-id",
+  ].some((name) => options.has(name));
+  if (
+    lookup &&
+    ["--action", "--limit", "--continuation-token"].some((name) =>
+      options.has(name),
+    )
+  )
+    throw Error("ReviewArgumentsInvalid");
+  const sending = lookup
+    ? validateSendingLookup({
+        registrationId: required(options, "--sending-registration-id"),
+        channel: required(options, "--channel") as SendingLookup["channel"],
+        recipientId: uuid(options, "--recipient-id"),
+      })
+    : undefined;
   const action = optional(options, "--action");
   if (
     action !== undefined &&
@@ -143,6 +169,7 @@ export function parseReviewArguments(argv: string[]): ReviewCliArguments {
     tableEndpoint: endpoint.toString(),
     tableName,
     limit,
+    ...(sending ? { sending } : {}),
     ...(optional(options, "--continuation-token")
       ? { continuationToken: optional(options, "--continuation-token") }
       : {}),
@@ -222,6 +249,11 @@ async function main() {
     args.tableName,
     pinnedCredential,
   );
+  if (args.sending) {
+    const result = await lookupSending(table, args.tenantId, args.sending);
+    process.stdout.write(JSON.stringify(result) + "\n");
+    return;
+  }
   if (!args.action) {
     const page = await listReviewDeliveries(
       table,
@@ -269,7 +301,13 @@ if (
 ) {
   main().catch((error: unknown) => {
     const code =
-      error instanceof Error ? error.message : "ReviewWorkflowFailed";
+      process.argv.includes("--sending-registration-id") ||
+      process.argv.includes("--recipient-id") ||
+      process.argv.includes("--channel")
+        ? "SendingLookupFailed"
+        : error instanceof Error
+          ? error.message
+          : "ReviewWorkflowFailed";
     process.stderr.write(`${code}\n`);
     process.exitCode = 1;
   });

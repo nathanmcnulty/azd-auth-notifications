@@ -30,6 +30,38 @@ AuthNotifications table partitions by tenant. Delivery identity is audit ID, cha
 
 Failed send attempts are not automatically retried. This conservative initial policy avoids duplicates at the cost of manual recovery. Never blindly reset sending/review. Use Azure Storage Explorer with an explicitly scoped operator role for state inspection. No public endpoint exposes message records.
 
+### Investigate an uncertain synthetic attempt
+
+Stop after an uncertain result. A normal pilot dispatch that completes with
+missing outcomes still returns `409 TestDeliveryIncomplete`. A storage or
+dispatch exception instead returns `409 TestDeliveryReviewRequired` with the
+synthetic registration ID, planned and observed route counts, adapter attempts,
+acknowledged calls and the last attempted audience and channel when available.
+An adapter attempt includes destination resolution and can fail before a
+provider sees a message. An observed outcome means the history operation
+returned. Earlier rows may be recorded, the claimed row may still be
+`sending` and other ordinary rows may still be `pending`. Keep collection
+paused while reviewing them. A late failure may also follow a committed write.
+
+For a single read, use `node --import tsx scripts/Review-Deliveries.ts` from
+the repository root with the existing subscription, tenant, Table endpoint
+and optional table name arguments described below. Add all three selectors
+`--sending-registration-id`, `--channel` and `--recipient-id`. Use the
+synthetic registration ID exactly as recorded (including the `admin-proof-`
+prefix for an isolated proof), the selected channel and the intended
+recipient's object ID. Protect command arguments and shell history. Calling
+Node directly avoids npm echoing the arguments.
+
+This performs one tenant-scoped delivery lookup with the existing operator
+identity. No table initialization, listing, mutation or dispatch is performed.
+Do not combine the selectors with paging or decision flags. A `sending` result
+reports the audience, channel and recorded attempt time and requires review.
+`notSending` and `notFound` establish neither delivery nor non-delivery.
+Check the exact inputs, private receipt and provider evidence. Check the
+ordinary review list separately where applicable. An isolated admin proof
+cannot be requeued by the review CLI. An unresolved proof must never be used
+as permission for a new attempt. See the [private proof procedure](deployment.md#isolate-one-administrator-delivery).
+
 ### Review decisions
 
 `npm run review:deliveries --` is an operator-only Table data tool. It is

@@ -1,3 +1,4 @@
+import { adminProof } from "./admin-proof.js";
 import { app } from "@azure/functions";
 import { randomUUID } from "node:crypto";
 import {
@@ -41,7 +42,7 @@ const contractEnvironment = () => ({
     ? { resourceGroup: process.env.AZURE_RESOURCE_GROUP }
     : {}),
 });
-async function send(job: Job) {
+async function send(job: Job, privateProof = false) {
   const message = renderNotification(
     job.registration,
     job.audience,
@@ -56,7 +57,7 @@ async function send(job: Job) {
     );
   else {
     if (!bot) throw Error("TeamsNotConfigured");
-    await bot.sendToEntraUser(job.recipientId, message.card);
+    await bot.sendToEntraUser(job.recipientId, message.card, privateProof);
   }
 }
 app.timer("registrationNotifications", {
@@ -104,6 +105,13 @@ if (bot)
     authLevel: "anonymous",
     handler: (request) => bot.handle(request),
   });
+app.http("adminProofV1", {
+  route: "test-delivery/admin-proof-v1",
+  methods: ["POST"],
+  authLevel: "function",
+  handler: (request) =>
+    adminProof(request, config, state, (job) => send(job, true)),
+});
 app.http("testDelivery", {
   route: "test-delivery",
   methods: ["POST"],
@@ -157,18 +165,46 @@ app.http("testDelivery", {
         status: 400,
         jsonBody: { code: "TestDeliveryChannelNotConfigured" },
       };
-    await state.init();
-    for (const job of jobs) await state.add(job);
-    const plannedKeys = new Set(jobs.map((job) => job.key));
+    const planned = new Map(jobs.map((job) => [job.key, job]));
+    const plannedKeys = new Set(planned.keys());
     const outcomes: DispatchOutcome[] = [];
-    await dispatch(
-      effectiveConfig,
-      state,
-      send,
-      jobs.length,
-      plannedKeys,
-      (outcome) => outcomes.push(outcome),
-    );
+    let attemptedCount = 0;
+    let acceptedCount = 0;
+    let lastRoute: Pick<Job, "channel" | "audience"> | undefined;
+    try {
+      await state.init();
+      for (const job of jobs) await state.add(job);
+      await dispatch(
+        effectiveConfig,
+        state,
+        async (job) => {
+          const route = planned.get(job.key)!;
+          lastRoute = { audience: route.audience, channel: route.channel };
+          attemptedCount++;
+          await send(job);
+          acceptedCount++;
+        },
+        jobs.length,
+        plannedKeys,
+        (outcome) => outcomes.push(outcome),
+      );
+    } catch {
+      return {
+        status: 409,
+        headers: { "Cache-Control": "no-store" },
+        jsonBody: {
+          code: "TestDeliveryReviewRequired",
+          reviewRequired: true,
+          registrationId: registration.id,
+          plannedCount: jobs.length,
+          observedCount: outcomes.length,
+          attemptedCount,
+          acceptedCount,
+          ...(lastRoute ? { lastRoute } : {}),
+          recipientReceipt: "unverified",
+        },
+      };
+    }
     const observed = new Map(outcomes.map((outcome) => [outcome.key, outcome]));
     if (
       outcomes.length !== jobs.length ||
@@ -219,6 +255,7 @@ app.http("health", {
       status: "ready",
       collectionEnabled: config.enabled,
       testDeliveryRouteAccounting: "v1",
+      adminProof: "v1",
       version: "0.1.0",
     },
   }),

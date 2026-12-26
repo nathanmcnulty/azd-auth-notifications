@@ -367,3 +367,47 @@ test("the locked Teams SDK serializes a captured personal sender and conversatio
     },
   ]);
 });
+test("proof-mode Teams errors cannot echo a marker through adapter telemetry", async (t) => {
+  const sdk = createTestTeamsApp();
+  const marker = "AUTH-TEST-44444444-4444-4444-8444-444444444444";
+  const logs: unknown[] = [];
+  const calls = t.mock.method(sdk.app.api, "fromServiceUrl", () => ({
+    conversations: {
+      async createActivity() {
+        throw { name: marker, code: marker };
+      },
+    },
+  }));
+  const bot = new ManagedIdentityTeamsBot(
+    fixtureAppId,
+    tenant,
+    {
+      async init() {},
+      async getConversation() {
+        return reference();
+      },
+      async putConversation() {
+        assert.fail();
+      },
+      async deleteConversation() {
+        assert.fail();
+      },
+    },
+    {
+      error(...args) {
+        logs.push(args);
+      },
+    },
+    sdk.app,
+    {
+      async validateAccessToken() {
+        return fixtureConnectorClaims;
+      },
+    },
+  );
+  await assert.rejects(bot.sendToEntraUser(owner, { marker }, true), {
+    message: "DeliveryOutcomeUnknown",
+  });
+  assert.equal(calls.mock.callCount(), 1);
+  assert.deepEqual(logs, []);
+});

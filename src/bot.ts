@@ -159,7 +159,11 @@ export class ManagedIdentityTeamsBot {
     });
   }
 
-  async sendToEntraUser(ownerObjectId: string, card: unknown): Promise<void> {
+  async sendToEntraUser(
+    ownerObjectId: string,
+    card: unknown,
+    privateProof = false,
+  ): Promise<void> {
     const owner = normalizedUuid(ownerObjectId);
     if (!owner)
       throw new PermanentDeliveryError("TeamsConversationUnavailable");
@@ -206,6 +210,8 @@ export class ManagedIdentityTeamsBot {
         message,
       );
     } catch (error) {
+      // A connector may echo the marker in an otherwise well-formed error code.
+      if (privateProof) throw Error("DeliveryOutcomeUnknown");
       const code = classifyBotError(error);
       this.logger.error("Teams bot send failed", {
         code,
