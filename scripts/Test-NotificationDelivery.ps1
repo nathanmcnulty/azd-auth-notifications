@@ -82,26 +82,40 @@ try {
     $requestBody = @{ userId = $UserId.Guid }
     if ($Channel) { $requestBody.channel = $Channel }
     try {
-        $result = Invoke-RestMethod -Method POST -Uri "$functionUrl/api/test-delivery" -Headers $headers -ContentType 'application/json' -Body ($requestBody | ConvertTo-Json) -TimeoutSec 90 -SkipHttpErrorCheck -StatusCodeVariable deliveryHttpStatus
+        $result = Invoke-RestMethod -Method POST -Uri "$functionUrl/api/test-delivery" -Headers $headers -ContentType 'application/json' -Body ($requestBody | ConvertTo-Json) -TimeoutSec 90 -MaximumRetryCount 0 -MaximumRedirection 0 -SkipHttpErrorCheck -StatusCodeVariable deliveryHttpStatus
     }
     catch {
         Write-Warning $reviewGuidance
         throw
     }
+    $id = if ($null -ne $result) { $result.PSObject.Properties['registrationId'] }
+    $registrationId = if ($id -and $id.Value -is [string] -and $id.Value -cmatch '\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z') {
+        $id.Value
+    }
     if ($null -ne $result -and $result.PSObject.Properties['code']) {
-        $id = $result.PSObject.Properties['registrationId']
-        if ($id -and $id.Value -is [string] -and $id.Value -cmatch '\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z') {
-            Write-Warning "Synthetic registration $($id.Value) requires review."
-        }
+        if ($registrationId) { Write-Warning "Synthetic registration $registrationId requires review." }
         throw $reviewGuidance
     }
     if ($deliveryHttpStatus -and $deliveryHttpStatus -ne 200) { throw $reviewGuidance }
     $plannedCount = if ($null -ne $result) { $result.PSObject.Properties['plannedCount'] }
     $deliveries = if ($null -ne $result) { $result.PSObject.Properties['deliveries'] }
-    if (-not $plannedCount -or $plannedCount.Value -le 0 -or -not $deliveries -or @($deliveries.Value).Count -ne $plannedCount.Value) {
+    if (-not $plannedCount -or ($plannedCount.Value -isnot [int] -and $plannedCount.Value -isnot [long]) -or
+        $plannedCount.Value -le 0 -or -not $deliveries -or $deliveries.Value -isnot [array] -or
+        $deliveries.Value.Count -ne $plannedCount.Value) {
         throw "Delivery route accounting is incomplete. $reviewGuidance"
     }
-    if (@($result.deliveries | Where-Object status -NE 'accepted').Count -gt 0) {
+    $counts = @{ accepted = 0; review = 0; suppressed = 0 }
+    foreach ($delivery in $deliveries.Value) {
+        $status = if ($null -ne $delivery) { $delivery.PSObject.Properties['status'] }
+        if (-not $status -or $status.Value -isnot [string] -or $status.Value -cnotin $counts.Keys) {
+            throw "Delivery route accounting is incomplete. $reviewGuidance"
+        }
+        $counts[$status.Value]++
+    }
+    if ($counts.accepted -ne $plannedCount.Value) {
+        if ($registrationId) {
+            Write-Warning "Synthetic registration $registrationId requires review. Route counts planned=$($plannedCount.Value), accepted=$($counts.accepted), review=$($counts.review), suppressed=$($counts.suppressed)."
+        }
         throw "Delivery routes not accepted. $reviewGuidance"
     }
     $result

@@ -77,6 +77,79 @@ Describe 'Synthetic notification delivery preflight' {
         Should -Invoke Invoke-RestMethod -Exactly 1 -ParameterFilter { $Method -eq 'POST' }
     }
 
+    It 'reports a redacted HTTP 200 review summary before failing once (<label>)' -ForEach @(
+        @{ label = 'single review'; statuses = @('review'); counts = 'planned=1, accepted=0, review=1, suppressed=0' }
+        @{ label = 'mixed routes'; statuses = @('accepted','review','suppressed'); counts = 'planned=3, accepted=1, review=1, suppressed=1' }
+    ) {
+        $global:FakeDeliveryHealth | Add-Member -NotePropertyName testDeliveryRouteAccounting -NotePropertyValue 'v1'
+        $id = '44444444-4444-4444-8444-444444444444'
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{
+                registrationId = $id
+                plannedCount = [long]$statuses.Count
+                deliveries = @($statuses | ForEach-Object {
+                    [pscustomobject]@{ status = $_; key = "private-route:email:$pilot"; code = 'private-provider-code' }
+                })
+                contract = @{ envelope = @{ environment = 'private-environment' }; deliveries = @('private-content') }
+            }
+        } -ParameterFilter { $Method -eq 'POST' }
+
+        $diagnostics = [Collections.Generic.List[object]]::new()
+        $failure = $null
+        try {
+            & $deliveryScript -UserId $pilot -Channel email -Confirm:$false *>&1 |
+                ForEach-Object { $diagnostics.Add($_) }
+        } catch { $failure = $_.Exception.Message }
+
+        $failure | Should -Match 'Delivery routes not accepted.*Do not rerun'
+        $diagnostics.Count | Should -Be 1
+        $diagnostics[0] | Should -BeOfType ([System.Management.Automation.WarningRecord])
+        $diagnostics[0].Message | Should -BeExactly "Synthetic registration $id requires review. Route counts $counts."
+        "$failure $($diagnostics[0])" | Should -Not -Match "$pilot|private-|synthetic-key|synthetic-env"
+        Should -Invoke Invoke-RestMethod -Exactly 1 -ParameterFilter { $Method -eq 'POST' }
+        Should -Invoke Invoke-RestMethod -Exactly 1 -ParameterFilter {
+            $Method -eq 'POST' -and $Uri -eq "$functionUrl/api/test-delivery" -and
+            $MaximumRetryCount -eq 0 -and $MaximumRedirection -eq 0
+        }
+    }
+
+    It 'withholds <label> registration evidence on a complete review without retrying' -ForEach @(
+        @{ label = 'array'; value = @('44444444-4444-4444-8444-444444444444') }
+        @{ label = 'injected text'; value = "44444444-4444-4444-8444-444444444444`nprivate-detail" }
+        @{ label = 'wrong UUID version'; value = '44444444-4444-1444-8444-444444444444' }
+        @{ label = 'missing'; value = $null }
+    ) {
+        $global:FakeDeliveryHealth | Add-Member -NotePropertyName testDeliveryRouteAccounting -NotePropertyValue 'v1'
+        Mock Invoke-RestMethod {
+            $response = [pscustomobject]@{plannedCount=1; deliveries=@([pscustomobject]@{status='review'; code='private-code'})}
+            if ($null -ne $value) { $response | Add-Member -NotePropertyName registrationId -NotePropertyValue $value }
+            $response
+        } -ParameterFilter { $Method -eq 'POST' }
+        $log = $(try { & $deliveryScript -UserId $pilot -Confirm:$false *>&1 } catch { $_.Exception.Message }) | Out-String
+        $log | Should -Match 'Delivery routes not accepted.*Do not rerun'
+        $log | Should -Not -Match '44444444|private-'
+        Should -Invoke Invoke-RestMethod -Exactly 1 -ParameterFilter { $Method -eq 'POST' }
+    }
+
+    It 'does not emit a summary for <label> accounting' -ForEach @(
+        @{ label = 'non-numeric'; planned = '1'; outcome = 'review' }
+        @{ label = 'unknown status'; planned = 1; outcome = 'private-status' }
+        @{ label = 'array status'; planned = 1; outcome = @('review') }
+    ) {
+        $global:FakeDeliveryHealth | Add-Member -NotePropertyName testDeliveryRouteAccounting -NotePropertyValue 'v1'
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{
+                registrationId = '44444444-4444-4444-8444-444444444444'
+                plannedCount = $planned
+                deliveries = @([pscustomobject]@{ status = $outcome })
+            }
+        } -ParameterFilter { $Method -eq 'POST' }
+        $log = $(try { & $deliveryScript -UserId $pilot -Confirm:$false *>&1 } catch { $_.Exception.Message }) | Out-String
+        $log | Should -Match 'accounting is incomplete.*Do not rerun'
+        $log | Should -Not -Match '44444444|private-|Route counts'
+        Should -Invoke Invoke-RestMethod -Exactly 1 -ParameterFilter { $Method -eq 'POST' }
+    }
+
     It 'reports a failed history write without emitting raw response fields or retrying' {
         $global:FakeDeliveryHealth | Add-Member -NotePropertyName testDeliveryRouteAccounting -NotePropertyValue 'v1'
         Mock Invoke-RestMethod {
