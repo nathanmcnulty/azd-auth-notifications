@@ -21,7 +21,9 @@ A Node.js Azure Function polls Graph audit logs every five minutes and persists 
 
 ## Development
 
-Requires Node.js 22+, PowerShell 7.6+, Azure CLI, Azure Developer CLI, and Bicep via Azure CLI.
+Requires Node.js 26.x LTS, PowerShell 7.6+, Azure CLI, Azure Developer CLI, and Bicep via Azure CLI.
+
+Use the latest 26.x patch. With nvm, run `nvm install` from the repository root to select the major in `.nvmrc`. CI and the Linux Flex Consumption app target the same major.
 
     npm ci
     npm test

@@ -70,7 +70,24 @@ export class AzureState implements State {
     );
   }
   async add(job: Job) {
-    await createDeliveryEntity(this.table, this.tenantId, job);
+    return createDeliveryEntity(this.table, this.tenantId, job);
+  }
+  // A proof is never queue work. One conditional insert owns the attempt.
+  async reserveProof(job: Job) {
+    const now = new Date().toISOString();
+    const result = await this.table.createEntity({
+      partitionKey: this.tenantId,
+      rowKey: deliveryRowKey(job.key),
+      kind: "delivery",
+      status: "sending",
+      createdAt: now,
+      attemptedAt: now,
+      payload: JSON.stringify(job),
+    });
+    const tag = result.etag;
+    if (typeof tag !== "string" || !tag.trim() || tag.trim() === "*")
+      throw Error("StateEtagUnavailable");
+    job.etag = tag;
   }
   async *pending(): AsyncGenerator<Job> {
     for await (const e of this.table.listEntities({
@@ -100,9 +117,14 @@ export class AzureState implements State {
       throw e;
     }
   }
-  async finish(job: Job, deliveryStatus: string, code = "") {
+  async finish(
+    job: Job,
+    deliveryStatus: string,
+    code = "",
+    requireConfirmation = false,
+  ) {
     if (!job.etag) throw Error("StateEtagUnavailable");
-    await this.table.updateEntity(
+    const result = await this.table.updateEntity(
       {
         partitionKey: this.tenantId,
         rowKey: deliveryRowKey(job.key),
@@ -113,6 +135,14 @@ export class AzureState implements State {
       "Merge",
       { etag: job.etag },
     );
+    if (
+      requireConfirmation &&
+      (typeof result.etag !== "string" ||
+        !result.etag.trim() ||
+        result.etag.trim() === "*" ||
+        result.etag === job.etag)
+    )
+      throw Error("StateCompletionUnconfirmed");
   }
   async getConversation(userId: string) {
     const e = await this.get(`conversation-${hash(userId.toLowerCase())}`);
@@ -129,14 +159,34 @@ export class AzureState implements State {
       "Replace",
     );
   }
-  async deleteConversation(userId: string) {
+  async deleteConversation(userId: string, conversationId: string) {
+    const owner = userId.toLowerCase();
+    const rowKey = `conversation-${hash(owner)}`;
+    const entity = await this.get(rowKey);
+    if (
+      !entity ||
+      typeof entity.reference !== "string" ||
+      typeof entity.etag !== "string" ||
+      entity.etag.trim() === "" ||
+      entity.etag.trim() === "*"
+    )
+      return;
+    const reference = JSON.parse(entity.reference) as {
+      user?: { aadObjectId?: unknown };
+      conversation?: { id?: unknown; tenantId?: unknown };
+    } | null;
+    if (
+      reference?.user?.aadObjectId !== owner ||
+      reference.conversation?.id !== conversationId ||
+      reference.conversation?.tenantId !== this.tenantId.toLowerCase()
+    )
+      return;
     try {
-      await this.table.deleteEntity(
-        this.tenantId,
-        `conversation-${hash(userId.toLowerCase())}`,
-      );
+      await this.table.deleteEntity(this.tenantId, rowKey, {
+        etag: entity.etag,
+      });
     } catch (e) {
-      if (status(e) !== 404) throw e;
+      if (status(e) !== 404 && status(e) !== 412) throw e;
     }
   }
   async compactTerminalPayloads(

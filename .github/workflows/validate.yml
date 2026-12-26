@@ -12,15 +12,29 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
+          node-version: '26.x'
+          check-latest: true
           cache: npm
+      - name: Install pinned Bicep for snapshot tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          compiler="$RUNNER_TEMP/auth-notifications-bicep"
+          curl --fail --location --silent --show-error --proto '=https' \
+            --output "$compiler" 'https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64'
+          printf '%s  %s\n' '0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5' "$compiler" | sha256sum --check
+          chmod 0755 "$compiler"
+          "$compiler" --version
       - run: npm ci
       - run: npm test
+        env:
+          BICEP_CLI: ${{ runner.temp }}/auth-notifications-bicep
       - run: npm run build
-      - run: az bicep build --file infra/main.bicep --stdout > /dev/null
+      - run: '"$RUNNER_TEMP/auth-notifications-bicep" build infra/main.bicep --stdout > /dev/null'
       - run: git diff --check
+      - run: npm audit --omit=dev --audit-level=high
   powershell:
     name: PowerShell 7.6 lifecycle
     runs-on: windows-latest

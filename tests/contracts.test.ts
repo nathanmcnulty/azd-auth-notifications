@@ -6,11 +6,24 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
+  notificationIdempotencyKey,
   toNotificationDeliveryResult,
   toNotificationEnvelope,
 } from "../src/contracts.js";
 
-test("predicts Teams resources when either channel CSV selects Teams", async (t) => {
+test("development and the root lock target Node.js 26 LTS", async () => {
+  const read = (file: string) =>
+    readFile(new URL(`../${file}`, import.meta.url), "utf8");
+  const manifest = JSON.parse(await read("package.json"));
+  const lock = JSON.parse(await read("package-lock.json"));
+  assert.equal(process.versions.node.split(".")[0], "26");
+  assert.equal((await read(".nvmrc")).trim(), "26");
+  assert.equal(manifest.engines.node, "26.x");
+  assert.deepEqual(lock.packages[""].engines, manifest.engines);
+  assert.match(lock.packages["node_modules/@types/node"].version, /^26\./);
+});
+
+test("predicts Linux Flex on Node 26 and Teams resources only for selected channels", async (t) => {
   const bicep = process.env.BICEP_CLI;
   if (!bicep) {
     t.skip("Set BICEP_CLI to a Bicep CLI with snapshot support");
@@ -48,7 +61,35 @@ param adminChannels = '${admin}'
     });
     const snapshot = JSON.parse(
       await readFile(join(directory, `${name}.snapshot.json`), "utf8"),
-    ) as { predictedResources: { type: string }[] };
+    ) as {
+      predictedResources: {
+        id: string;
+        type: string;
+        kind?: string;
+        sku?: { name: string; tier: string };
+        properties: {
+          reserved?: boolean;
+          serverFarmId?: string;
+          functionAppConfig?: { runtime: { name: string; version: string } };
+        };
+      }[];
+    };
+    const plan = snapshot.predictedResources.find(
+      (r) => r.type === "Microsoft.Web/serverfarms",
+    );
+    const site = snapshot.predictedResources.find(
+      (r) => r.type === "Microsoft.Web/sites",
+    );
+    assert.ok(plan && site, name);
+    assert.deepEqual(plan.sku, { name: "FC1", tier: "FlexConsumption" }, name);
+    assert.equal(plan.properties.reserved, true, name);
+    assert.equal(site.kind, "functionapp,linux", name);
+    assert.equal(site.properties.serverFarmId, plan.id, name);
+    assert.deepEqual(
+      site.properties.functionAppConfig?.runtime,
+      { name: "node", version: "26" },
+      name,
+    );
     const botResources = snapshot.predictedResources
       .map(({ type }) => type)
       .filter((type) => type.startsWith("Microsoft.BotService/"));
@@ -100,25 +141,116 @@ test("maps registration events to the shared notification envelope", () => {
   });
 });
 
-test("maps provider outcomes to safe shared delivery results", () => {
+test("matches the azd-reference v1 route idempotency fixture", () => {
+  assert.equal(
+    notificationIdempotencyKey(
+      "event-42",
+      "entra.pim.roleActivated",
+      "admin-primary",
+      "11111111-1111-4111-8111-111111111111",
+    ),
+    "959a7297c0a6959906bcae516f1179312cb439d30923699f6c1c3cf08351ea37",
+  );
+});
+
+const recordedAt = "2026-09-13T12:35:00.000Z";
+const expectedTeamsResult = {
+  schemaVersion: "1.0",
+  eventId: registration.id,
+  eventType: "microsoftGraph.authenticationMethodRegistration",
+  correlationId: registration.correlationId,
+  idempotencyKey:
+    "c47fc83e27ab74d8743d626fea59ef47d1006f72ae4b508f48b06c9c1bbfa167",
+  route: {
+    id: "user.teams.fc1bf13cf814d160",
+    audience: "user",
+    transport: "teams.bot",
+  },
+  recordedAt,
+  isTest: true,
+  environment,
+};
+
+test("reports provider acceptance at the transport boundary", () => {
+  assert.deepEqual(
+    toNotificationDeliveryResult(
+      registration,
+      delivery,
+      "accepted",
+      undefined,
+      environment,
+      recordedAt,
+      true,
+    ),
+    { ...expectedTeamsResult, status: "succeeded", attempt: 1, evidence: {} },
+  );
+});
+
+test("reports known duplicate suppression without recording another attempt", () => {
+  assert.deepEqual(
+    toNotificationDeliveryResult(
+      registration,
+      delivery,
+      "alreadyDelivered",
+      undefined,
+      environment,
+      recordedAt,
+      true,
+    ),
+    {
+      ...expectedTeamsResult,
+      status: "alreadyDelivered",
+      attempt: 0,
+      evidence: {},
+    },
+  );
+});
+
+const failureFixtures = [
+  ["teams", "TeamsHttp403_BotDisabledByAdmin", "unknown"],
+  ["teams", "DeliveryOutcomeUnknown", "unknown"],
+  ["teams", "TeamsConversationUnavailable", "destinationUnavailable"],
+  ["email", "RecipientMailboxUnavailable", "destinationUnavailable"],
+  ["email", "TeamsConversationUnavailable", "unknown"],
+] as const;
+
+for (const [channel, code, category] of failureFixtures) {
+  test(`reports ${channel} ${code} as ${category}`, () => {
+    const result = toNotificationDeliveryResult(
+      registration,
+      { ...delivery, channel },
+      "review",
+      code,
+      environment,
+      recordedAt,
+      true,
+    );
+    assert.equal(
+      result.route.transport,
+      channel === "teams" ? "teams.bot" : "email.graph",
+    );
+    assert.equal(result.status, "failed");
+    assert.equal(result.attempt, 1);
+    assert.equal(result.skipReason, undefined);
+    assert.deepEqual(result.failure, { category, retryable: false, code });
+    assert.deepEqual(result.evidence, { providerCode: code });
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      new RegExp(registration.userId),
+    );
+  });
+}
+
+test("omits raw failure content from route results", () => {
   const result = toNotificationDeliveryResult(
     registration,
     delivery,
     "review",
-    "TeamsHttp403_BotDisabledByAdmin",
+    "upstream error with recipient@example.invalid",
     environment,
-    "2026-09-13T12:35:00.000Z",
-    true,
   );
-
-  assert.equal(result.route.transport, "teams.bot");
-  assert.equal(result.status, "failed");
-  assert.equal(result.failure?.category, "unknown");
-  assert.equal(result.failure?.retryable, false);
-  assert.equal(result.evidence.providerCode, "TeamsHttp403_BotDisabledByAdmin");
-  assert.match(result.idempotencyKey, /^[0-9a-f]{64}$/);
-  assert.equal(result.isTest, true);
-  assert.doesNotMatch(JSON.stringify(result), new RegExp(registration.userId));
+  assert.deepEqual(result.failure, { category: "unknown", retryable: false });
+  assert.deepEqual(result.evidence, {});
 });
 
 test("maps suppressed work to a policy skip without exposing the recipient", () => {

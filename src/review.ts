@@ -332,6 +332,72 @@ async function appliedResult(
   };
 }
 
+export interface SendingLookup {
+  registrationId: string;
+  channel: "email" | "teams";
+  recipientId: string;
+}
+
+export function validateSendingLookup(value: SendingLookup): SendingLookup {
+  const { registrationId, channel, recipientId } = value;
+  if (
+    typeof registrationId !== "string" ||
+    !UUID.test(registrationId.replace(/^admin-proof-/, "")) ||
+    (channel !== "teams" && channel !== "email") ||
+    typeof recipientId !== "string" ||
+    !UUID.test(recipientId)
+  )
+    throw Error("SendingLookupInvalid");
+  return { registrationId, channel, recipientId: recipientId.toLowerCase() };
+}
+
+// One point read, even on a miss. Never return an actionable ETag or payload.
+export async function lookupSending(
+  table: Pick<TableClient, "getEntity">,
+  tenantId: string,
+  input: SendingLookup,
+) {
+  tenantId = exactUuid(tenantId, "ReviewTenantInvalid");
+  const { registrationId, channel, recipientId } = validateSendingLookup(input);
+  const rowKey = deliveryRowKey(`${registrationId}:${channel}:${recipientId}`);
+  let entity;
+  try {
+    entity = await table.getEntity<Record<string, unknown>>(tenantId, rowKey);
+  } catch (error) {
+    if (statusCode(error) === 404) return { status: "notFound" as const };
+    throw Error("SendingLookupFailed");
+  }
+  if (
+    entity.partitionKey !== tenantId ||
+    entity.rowKey !== rowKey ||
+    entity.kind !== "delivery"
+  )
+    throw Error("ReviewDeliveryStateInvalid");
+  if (
+    entity.status === "accepted" ||
+    entity.status === "suppressed" ||
+    entity.status === "review" ||
+    entity.status === "pending"
+  )
+    return { status: "notSending" as const };
+  if (entity.status !== "sending") throw Error("ReviewDeliveryStateInvalid");
+  const { identity } = deliveryEntity(entity, tenantId, rowKey);
+  if (
+    identity.auditId !== registrationId ||
+    identity.channel !== channel ||
+    identity.recipientId !== recipientId ||
+    (registrationId.startsWith("admin-proof-") && identity.audience !== "admin")
+  )
+    throw Error("ReviewDeliveryStateInvalid");
+  return {
+    status: "sending" as const,
+    audience: identity.audience,
+    channel,
+    attemptedAt: exactDate(entity.attemptedAt),
+    reviewRequired: true,
+  };
+}
+
 export async function listReviewDeliveries(
   table: TableClient,
   tenantId: string,
@@ -454,6 +520,12 @@ export async function applyReviewDecision(
     tokenTenantId: request.actor.tenantId,
   };
   if (parsed.status !== "review") {
+    throw new Error("ReviewDeliveryNotActionable");
+  }
+  if (
+    request.action === "requeue" &&
+    parsed.identity.auditId.startsWith("admin-proof-")
+  ) {
     throw new Error("ReviewDeliveryNotActionable");
   }
   if (parsed.etag !== request.etag) {

@@ -9,6 +9,7 @@ import { parseReviewArguments } from "../scripts/Review-Deliveries.js";
 import {
   applyReviewDecision,
   listReviewDeliveries,
+  lookupSending,
   reviewActorFromAccessToken,
   validateAzureAccountContext,
   type ReviewDecisionRequest,
@@ -570,4 +571,119 @@ test("the operator CLI defaults to a bounded read-only list and requires complet
       ]),
     /ReviewArgumentsInvalid/,
   );
+});
+test("sending lookup requires an exact route, rejects mutation flags and does one scoped read", async () => {
+  const base = [
+    "--subscription-id",
+    SUBSCRIPTION_ID,
+    "--tenant-id",
+    TENANT_ID,
+    "--table-endpoint",
+    "https://example.table.core.windows.net",
+  ];
+  const args = [
+    "--sending-registration-id",
+    DECISION_ID,
+    "--recipient-id",
+    RECIPIENT_ID,
+    "--channel",
+    "email",
+  ];
+  const lookup = parseReviewArguments([...base, ...args]).sending!;
+  assert.deepEqual(lookup, {
+    registrationId: DECISION_ID,
+    channel: "email",
+    recipientId: RECIPIENT_ID,
+  });
+  for (const extra of [
+    ["--action", "accept"],
+    ["--delivery-row-key", ROW_KEY],
+    ["--acknowledge-duplicate-risk"],
+    ["--limit", "1"],
+    ["--continuation-token", "opaque"],
+    ["--etag", "version"],
+  ]) {
+    assert.throws(() => parseReviewArguments([...base, ...args, ...extra]));
+  }
+  for (const bad of [
+    args.slice(0, 4),
+    args.slice(2),
+    [...args.slice(0, -1), "sms"],
+    ["--sending-registration-id", "non-uuid", ...args.slice(2)],
+  ]) {
+    assert.throws(() => parseReviewArguments([...base, ...bad]));
+  }
+  const key = DECISION_ID + ":email:" + RECIPIENT_ID;
+  const rowKey = deliveryRowKey(key);
+  const attemptedAt = "2026-12-26T00:00:00.000Z";
+  const entity = delivery("sending", {
+    rowKey,
+    attemptedAt,
+    payload: JSON.stringify({
+      ...job,
+      key,
+      registration: { ...job.registration, id: DECISION_ID },
+    }),
+  });
+  const fake = new FakeTable(entity);
+  assert.deepEqual(await lookupSending(fake.asClient(), TENANT_ID, lookup), {
+    status: "sending",
+    attemptedAt,
+    audience: "user",
+    channel: "email",
+    reviewRequired: true,
+  });
+  assert.deepEqual(
+    await lookupSending(fake.asClient(), TENANT_ID, {
+      ...lookup,
+      channel: "teams",
+    }),
+    { status: "notFound" },
+  );
+  assert.equal(fake.listOptions, undefined);
+  assert.deepEqual(fake.transactions, []);
+  assert.equal(fake.entities.get(rowKey)?.status, "sending");
+  for (const changes of [
+    { partitionKey: ACTOR_ID },
+    { rowKey: ROW_KEY },
+    { status: ["sending"] },
+    { attemptedAt: "malformed" },
+    { payload: JSON.stringify(job) },
+  ]) {
+    const table = {
+      async getEntity() {
+        return { ...entity, ...changes };
+      },
+    } as unknown as TableClient;
+    await assert.rejects(lookupSending(table, TENANT_ID, lookup));
+  }
+  const unavailable = {
+    async getEntity() {
+      throw Error("private-provider-message");
+    },
+  } as unknown as TableClient;
+  await assert.rejects(lookupSending(unavailable, TENANT_ID, lookup), {
+    message: "SendingLookupFailed",
+  });
+});
+
+test("admin proofs cannot be requeued from review", async () => {
+  const id = "admin-proof-" + DECISION_ID;
+  const key = id + ":email:" + RECIPIENT_ID;
+  const rowKey = deliveryRowKey(key);
+  const entity = delivery("review", {
+    rowKey,
+    payload: JSON.stringify({
+      ...job,
+      key,
+      audience: "admin",
+      registration: { ...job.registration, id },
+    }),
+  });
+  const table = new FakeTable(entity);
+  await assert.rejects(
+    applyReviewDecision(table.asClient(), request({ deliveryRowKey: rowKey })),
+    /NotActionable/,
+  );
+  assert.deepEqual(table.transactions, []);
 });

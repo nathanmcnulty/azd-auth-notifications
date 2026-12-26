@@ -19,13 +19,13 @@ existing independently deployable host; no migration is approved by this record.
 
 ## Compatibility findings
 
-| Boundary | Current Auth implementation | Evaluated shared pilot | Outcome |
+| Boundary | Auth implementation at the assessed revision | Evaluated shared pilot | Outcome |
 | --- | --- | --- | --- |
 | Storage authentication | Shared-key access is disabled; Function host Blob/Queue/Table settings use managed identity | Enables shared keys and constructs `AzureWebJobsStorage` from an account key | Incompatible with the required identity-only boundary |
 | Package deployment | Flex storage authentication uses the existing user-assigned identity | Uses `StorageAccountConnectionString` for deployment | Reuse would regress deployment authentication |
 | Runtime identity | Stable user-assigned identity also supplies bot and runtime client IDs | Creates a system-assigned Function identity | Existing bot/Graph/host identity bindings cannot simply be carried over |
 | Durable state | Table client uses managed identity and Table Data Contributor; Blob/Queue roles also support the host | Creates Blob state/dead-letter containers and grants Blob Data Contributor only | Does not provision or authorize the required Table contract |
-| Host shape | Node 22 Flex, 2048 MB, maximum 10 instances | Node 22 Flex, defaults 512 MB and one instance, with configurable memory/scale | Runtime family is compatible; sizing defaults are not a migration decision |
+| Host shape | Linux Flex, 2048 MB, maximum 10 instances | Linux Flex, defaults 512 MB and one instance, with configurable memory/scale | The Node.js majors matched at the evaluated revisions. See [deployment](deployment.md) for the current runtime. |
 | Monitoring | Existing solution-owned Application Insights and identity-authenticated telemetry | No forced Log Analytics workspace or Application Insights resource | Reuse does not itself require adding Log Analytics; current telemetry still must be preserved |
 | Domain behavior | Recipient policies, per-route state, retention and explicit collection activation are solution-owned | Generic host accepts application settings, with host settings taking precedence | No event engine or recipient policy extraction is justified |
 

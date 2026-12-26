@@ -117,12 +117,13 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
     publicNetworkAccess: 'Enabled'
     functionAppConfig: {
       deployment: { storage: { type: 'blobContainer', value: '${storage.properties.primaryEndpoints.blob}${deploymentContainer.name}', authentication: { type: 'UserAssignedIdentity', userAssignedIdentityResourceId: identity.id } } }
-      runtime: { name: 'node', version: '22' }
+      runtime: { name: 'node', version: '26' }
       scaleAndConcurrency: { maximumInstanceCount: 10, instanceMemoryMB: 2048 }
     }
     siteConfig: {
       minTlsVersion: '1.2'
       appSettings: [
+        { name: 'FUNCTIONS_REQUEST_BODY_SIZE_LIMIT', value: '262144' }
         { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
         { name: 'APPLICATIONINSIGHTS_AUTHENTICATION_STRING', value: 'Authorization=AAD;ClientId=${identity.properties.clientId}' }
         { name: 'AzureWebJobsStorage__accountName', value: storage.name }

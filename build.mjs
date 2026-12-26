@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import manifest from "./package.json" with { type: "json" };
 import { mkdir, writeFile, copyFile } from "node:fs/promises";
 await mkdir("dist", { recursive: true });
 await build({
@@ -6,7 +7,7 @@ await build({
   outfile: "dist/index.cjs",
   bundle: true,
   platform: "node",
-  target: "node22",
+  target: "node26",
   format: "cjs",
   external: ["@azure/functions-core"],
   legalComments: "linked",
@@ -17,6 +18,7 @@ await writeFile(
     name: "auth-notifications-runtime",
     version: "0.1.0",
     main: "index.cjs",
+    engines: manifest.engines,
   }),
 );
 await writeFile(

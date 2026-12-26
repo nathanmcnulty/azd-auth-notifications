@@ -2,7 +2,11 @@
 
 ## Configure
 
-Install Node.js 22+, PowerShell 7.6+, Azure CLI, and azd. Use normal cached/broker/browser login when needed. Clone this repository, then run npm ci.
+Install Node.js 26.x LTS, PowerShell 7.6+, Azure CLI, and azd. Use normal cached/broker/browser login when needed. Clone this repository, then run npm ci.
+
+Use the latest 26.x patch for development and builds. CI selects the latest available patch. The deployed app requests major `26` on Linux Flex Consumption (`FC1`). Azure manages the worker patch level, which can differ from the local build. The runtime upgrade does not change collection or qualify the app for production.
+
+Microsoft lists [Node.js 26 as generally available on Linux](https://learn.microsoft.com/en-us/azure/azure-functions/supported-languages) and [supports it on Flex Consumption](https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan). Windows support is in preview. Legacy Linux Consumption does not support this version. This template already uses Flex and does not migrate existing resources from another plan.
 
 The [shared Flex host assessment](flex-host-assessment.md) records why the current
 pilot is deferred to preserve identity-only storage and durable Table state.
@@ -94,15 +98,75 @@ After setting EMAIL_SENDER_USER_ID, run scripts/Configure-Exchange.ps1 -AdminUpn
 
 ## Delivery proof
 
-With collection disabled and an explicit pilot configured, run scripts/Test-NotificationDelivery.ps1 -UserId <pilot-object-id>. Add -Channel teams or -Channel email to test only configured routes for that channel, -HealthOnly to check readiness without sending, or -WhatIf to preview the send. Channel selection filters both user and administrator routes; inspect the returned recipient IDs to establish which audience was tested. The command checks the Azure target and keeps the Function key in memory. It fails if any selected route is not accepted.
+With collection disabled and an explicit pilot configured, run scripts/Test-NotificationDelivery.ps1 -UserId <pilot-object-id>. Add -Channel teams or -Channel email to test only configured routes for that channel, -HealthOnly to check readiness without sending, or -WhatIf to preview the send. Channel selection filters both user and administrator routes; inspect the returned recipient IDs to establish which audience was tested. The command checks the Azure target and keeps the Function key in memory. Before submitting a test delivery, the script requires `testDeliveryRouteAccounting: "v1"` in the Function health response. Health-only checks also work with older deployments. If the outcome is incomplete or uncertain, review the synthetic delivery records and provider evidence before considering another test. Do not rerun based on the error.
 
-For direct API use, POST to /api/test-delivery with a Function key in the x-functions-key header and JSON body containing userId. Only a configured pilot user is accepted; channels and administrator destinations come from deployment configuration. This creates labeled synthetic delivery records and can send real notifications. It cannot accept arbitrary recipients or run while collection is enabled. Confirm receipt separately from an accepted provider result.
+For direct API use, POST to /api/test-delivery with a Function key in the x-functions-key header and JSON body containing userId. Only a configured pilot user is accepted; channels and administrator destinations come from deployment configuration. This creates labeled synthetic delivery records and can send real notifications. It cannot accept arbitrary recipients or run while collection is enabled. An incomplete set of observed route outcomes returns HTTP 409 with code `TestDeliveryIncomplete`, the synthetic registration ID, and planned and observed counts. Review the delivery records for that registration. Confirm receipt separately from an accepted provider result.
+
+### Isolate one administrator delivery
+
+The ordinary pilot test can send to several people. For a separately authorized
+administrator check, use PowerShell 7.6+ and pass all four parameters to
+`scripts/Test-NotificationDelivery.ps1` together.
+
+| Parameter | Purpose |
+| --- | --- |
+| `-UserId` | Explicit pilot whose synthetic registration appears in the notification |
+| `-AdminUserId` | One configured administrator object ID |
+| `-Channel` | One configured administrator channel, `teams` or `email` |
+| `-ReceiptPath` | Absolute path to a new private JSON file outside any Git working tree |
+
+Use an existing private local directory with no links or reparse points.
+On Unix use mode 0700. The file is created exclusively with mode 0600.
+On Windows use a private local directory on an ACL-capable volume. The script
+requests an owner-only file ACL at creation. Keep receipts out of synchronized
+folders, transcripts and tickets. Use `-WhatIf` to preview without creating a
+file or submitting the proof. Check health separately with `-HealthOnly`.
+
+Keep collection paused and all-users mode off. Check the intended tenant,
+pilot, administrator and channel against the deployed revision. A Teams proof
+still requires the existing personal installation and bound conversation.
+Keep the pilot and administrator distinct when they share a channel. The
+ordinary planner gives the user message precedence on a shared destination,
+so the proof refuses that selection. It never sends to another configured
+administrator or the pilot as a fallback.
+
+The script requires both v1 capabilities on health and makes one POST to the
+Function-key-protected `/api/test-delivery/admin-proof-v1` route. Its flat
+request contains exactly `tenantId`, `pilotId`, `audience` (admin), `channel`,
+`recipientId` and a fresh UUID v4 `requestId`. It deliberately omits the
+legacy `userId`. Duplicate fields, including escaped duplicates, are rejected
+in the received body. An intermediary that rewrites JSON before the Function
+receives it can erase that evidence. The handler validates the effective
+configured route before storage initialization. It inserts the single row
+directly as `sending`. A conflicting insert or missing claim ETag stops the
+attempt. No proof is queued for timer dispatch.
+
+Before the POST the private file records a synthetic registration ID and an
+unconfirmed outcome. A validated response adds a random `AUTH-TEST-` marker
+also visible in the test email or Teams card. The marker is generated only
+for the outgoing proof and stays out of the stored job and v1 envelope.
+Use the private receipt to compare the exact marker with the intended
+administrator's independent observation on that channel. Record the reviewed
+revision, route and observation separately in restricted evidence. A provider
+acknowledgement does **not** establish receipt. The script never promotes
+`recipientReceipt` beyond `unverified`.
+
+A 409 requiring review can preserve a marker even when storage confirmation
+was lost. `historyConfirmed` reports acknowledgement of the completion write.
+`providerAcceptance` can be `accepted` while history remains uncertain.
+A lost or invalid response can leave just the initial file. A local I/O
+failure can also make the file incomplete. Treat either as unresolved.
+**Do not rerun** or enable collection based on this result. See the
+[read-only sending lookup](operations.md#investigate-an-uncertain-synthetic-attempt).
+The file has no automatic expiry. Remove it according to the operator's
+private evidence policy after reconciliation. Provider copies and ordinary
+delivery-history retention are separate.
 
 For a read-only audit replay, set AZURE_TENANT_ID and optionally AUDIT_INSPECTION_HOURS (1 through 168), then run npx tsx scripts/Inspect-Audits.ts. Output is aggregate counts; it does not send notifications or store raw audit records.
 
 ## Contributor validation
 
-Use PowerShell 7.6+, Node.js 22+ and Pester 6.2.0:
+Use PowerShell 7.6+, Node.js 26.x LTS and Pester 6.2.0:
 
 ```powershell
 Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -Force

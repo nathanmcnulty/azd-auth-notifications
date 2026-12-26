@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import functions, { type HttpHandler } from "@azure/functions";
+import type { Job } from "../src/engine.js";
+import { AzureState } from "../src/state.js";
 import { Graph } from "../src/graph.js";
 import { normalizeAudit } from "../src/core.js";
 
+const { app, HttpRequest, InvocationContext } = functions;
 const tenant = "11111111-1111-4111-8111-111111111111";
 function jwt(tid: string) {
   return `header.${Buffer.from(JSON.stringify({ tid })).toString("base64url")}.signature`;
@@ -306,4 +310,108 @@ test("does not resolve malformed or multi-target audits", async () => {
   assert.equal(await graph.resolveAudit(multiTarget), multiTarget);
   assert.equal(await graph.resolveAudit(malformed), malformed);
   assert.equal(requests, 0);
+});
+
+test("an omitted synthetic pilot route fails the request without a resend", async (t) => {
+  const admin = "22222222-2222-4222-8222-222222222222";
+  t.mock.method(app, "timer", () => {});
+  let handler: HttpHandler | undefined;
+  let healthHandler: HttpHandler | undefined;
+  t.mock.method(
+    app,
+    "http",
+    (name: string, options: { handler: HttpHandler }) => {
+      if (name === "testDelivery") handler = options.handler;
+      if (name === "health") healthHandler = options.handler;
+    },
+  );
+  t.mock.property(process, "env", {
+    AZURE_TENANT_ID: tenant,
+    STORAGE_ACCOUNT_NAME: "synthetic",
+    PILOT_USER_IDS: tenant,
+    USER_CHANNELS: "email",
+    ADMIN_CHANNELS: "email",
+    ADMIN_USER_IDS: admin,
+    EMAIL_SENDER_USER_ID: tenant,
+  });
+
+  const jobs: Job[] = [];
+  const finished: string[] = [];
+  const recipients: string[] = [];
+  const providerCalls: string[] = [];
+  t.mock.method(AzureState.prototype, "init", async () => {});
+  t.mock.method(AzureState.prototype, "add", async (job: Job) => {
+    jobs.push(job);
+    return true;
+  });
+  const pending = t.mock.method(
+    AzureState.prototype,
+    "pending",
+    async function* () {
+      yield* jobs.filter((job) => job.recipientId !== admin);
+    },
+  );
+  t.mock.method(AzureState.prototype, "claim", async () => true);
+  t.mock.method(
+    AzureState.prototype,
+    "finish",
+    async (job: Job, status: string) => {
+      assert.equal(status, "accepted");
+      finished.push(job.key);
+    },
+  );
+  t.mock.method(Graph.prototype, "recipient", async (id: string) => {
+    recipients.push(id);
+    return "pilot@example.invalid";
+  });
+  t.mock.method(
+    Graph.prototype,
+    "email",
+    async (_sender: string, recipient: string) => {
+      providerCalls.push(recipient);
+    },
+  );
+
+  await import("../src/index.js");
+  assert.ok(healthHandler);
+  const health = await healthHandler(
+    new HttpRequest({
+      method: "GET",
+      url: "https://synthetic.example.invalid/api/health",
+    }),
+    new InvocationContext(),
+  );
+  assert.ok("jsonBody" in health);
+  assert.deepEqual(health.jsonBody, {
+    status: "ready",
+    collectionEnabled: false,
+    testDeliveryRouteAccounting: "v1",
+    adminProof: "v1",
+    version: "0.1.0",
+  });
+  assert.ok(handler);
+  const response = await handler(
+    new HttpRequest({
+      method: "POST",
+      url: "https://synthetic.example.invalid/api/test-delivery",
+      body: { string: JSON.stringify({ userId: tenant }) },
+    }),
+    new InvocationContext(),
+  );
+  assert.equal(response.status, 409);
+  assert.ok("jsonBody" in response);
+  assert.deepEqual(
+    jobs.map((job) => job.recipientId),
+    [tenant, admin],
+  );
+  assert.deepEqual(response.jsonBody, {
+    code: "TestDeliveryIncomplete",
+    registrationId: jobs[0].registration.id,
+    plannedCount: 2,
+    observedCount: 1,
+  });
+  assert.equal(pending.mock.callCount(), 1);
+  assert.deepEqual(recipients, [tenant]);
+  assert.deepEqual(providerCalls, ["pilot@example.invalid"]);
+  assert.deepEqual(finished, [jobs[0].key]);
 });

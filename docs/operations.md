@@ -4,6 +4,18 @@ The timer dispatches pending records, then collects registrations every five min
 
 First activation establishes a boundary without importing historical registrations. Subsequent reads overlap by 60 minutes (configurable). Failed reads do not advance progress. Events arriving beyond the overlap may be missed. Downtime beyond Entra audit retention cannot be recovered. Pausing preserves the checkpoint, so resuming catches up within available retention.
 
+## HTTP input boundary
+
+The Teams and test-delivery routes accept JSON objects up to 256 KiB. A streaming reader counts actual bytes before JSON parsing and Teams SDK processing, including requests with missing or understated Content-Length. Oversized bodies return 413; malformed or non-object JSON returns 400. Test delivery preserves `TestDeliveryInvalidBody` and uses `TestDeliveryBodyTooLarge` for oversized input. The Azure host uses the matching `FUNCTIONS_REQUEST_BODY_SIZE_LIMIT=262144` setting.
+
+The anonymous Teams route validates the classic connector token with the SDK verifier before invoking the SDK activity handler. It initializes storage only inside the authenticated callback, after validating the configured tenant, personal Teams conversation and owner object ID. Rejected input and authentication failures do not initialize the table. This limits ingress allocation and pre-authentication storage work; it does not establish live recipient delivery. See [Azure Functions HTTP streaming](https://learn.microsoft.com/azure/azure-functions/node-http-stream) for the streaming and host-limit settings.
+
+Repository and hosted runtime validation include a production dependency audit that fails for high or critical findings. Passing functional tests does not waive that gate.
+
+## Personal Teams conversation references
+
+Authenticated capture rejects conflicting conversation tenant IDs, group flags and incomplete routing fields. Valid references retain the normalized tenant and owner in the SDK's standard `conversation.tenantId` and `user.aadObjectId` fields. Proactive sends require the configured tenant, `msteams` channel, personal conversation and requested owner to match the stored reference. Legacy or incomplete rows remain stored but are unavailable for delivery until a normal authenticated personal activity refreshes them. Do not fill missing scope fields from configuration to adopt an old row. A personal removal deletes only the matching owner, tenant and conversation with the current row ETag. If the row is replaced between read and delete, storage rejects the stale deletion and the new reference is retained.
+
 ## Delivery state
 
 AuthNotifications table partitions by tenant. Delivery identity is audit ID, channel, and recipient ID. ETag claiming prevents concurrent dispatch. Canonical passkey selection suppresses the observed generic pair; all passkey variants are not yet verified.
@@ -17,6 +29,38 @@ AuthNotifications table partitions by tenant. Delivery identity is audit ID, cha
 | suppressed | Scope or channel no longer includes this queued route.        |
 
 Failed send attempts are not automatically retried. This conservative initial policy avoids duplicates at the cost of manual recovery. Never blindly reset sending/review. Use Azure Storage Explorer with an explicitly scoped operator role for state inspection. No public endpoint exposes message records.
+
+### Investigate an uncertain synthetic attempt
+
+Stop after an uncertain result. A normal pilot dispatch that completes with
+missing outcomes still returns `409 TestDeliveryIncomplete`. A storage or
+dispatch exception instead returns `409 TestDeliveryReviewRequired` with the
+synthetic registration ID, planned and observed route counts, adapter attempts,
+acknowledged calls and the last attempted audience and channel when available.
+An adapter attempt includes destination resolution and can fail before a
+provider sees a message. An observed outcome means the history operation
+returned. Earlier rows may be recorded, the claimed row may still be
+`sending` and other ordinary rows may still be `pending`. Keep collection
+paused while reviewing them. A late failure may also follow a committed write.
+
+For a single read, use `node --import tsx scripts/Review-Deliveries.ts` from
+the repository root with the existing subscription, tenant, Table endpoint
+and optional table name arguments described below. Add all three selectors
+`--sending-registration-id`, `--channel` and `--recipient-id`. Use the
+synthetic registration ID exactly as recorded (including the `admin-proof-`
+prefix for an isolated proof), the selected channel and the intended
+recipient's object ID. Protect command arguments and shell history. Calling
+Node directly avoids npm echoing the arguments.
+
+This performs one tenant-scoped delivery lookup with the existing operator
+identity. No table initialization, listing, mutation or dispatch is performed.
+Do not combine the selectors with paging or decision flags. A `sending` result
+reports the audience, channel and recorded attempt time and requires review.
+`notSending` and `notFound` establish neither delivery nor non-delivery.
+Check the exact inputs, private receipt and provider evidence. Check the
+ordinary review list separately where applicable. An isolated admin proof
+cannot be requeued by the review CLI. An unresolved proof must never be used
+as permission for a new attempt. See the [private proof procedure](deployment.md#isolate-one-administrator-delivery).
 
 ### Review decisions
 
