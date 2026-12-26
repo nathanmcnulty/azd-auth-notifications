@@ -1,8 +1,7 @@
 # Roadmap
 
-> Task tracking moved to [the standardized backlog](backlog.md) and its
-> [canonical JSON](backlog.json). This document retains product direction and
-> design context; update task status and completion evidence in the backlog.
+> Track current work in [GitHub Issues](https://github.com/nathanmcnulty/azd-auth-notifications/issues).
+> This document preserves earlier planning context.
 
 ## Email and Teams milestone
 
