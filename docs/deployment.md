@@ -2,7 +2,11 @@
 
 ## Configure
 
-Install Node.js 22+, PowerShell 7.6+, Azure CLI, and azd. Use normal cached/broker/browser login when needed. Clone this repository, then run npm ci.
+Install Node.js 26.x LTS, PowerShell 7.6+, Azure CLI, and azd. Use normal cached/broker/browser login when needed. Clone this repository, then run npm ci.
+
+Use the latest 26.x patch for development and builds. CI selects the latest available patch. The deployed app requests major `26` on Linux Flex Consumption (`FC1`). Azure manages the worker patch level, which can differ from the local build. The runtime upgrade does not change collection or qualify the app for production.
+
+Microsoft lists [Node.js 26 as generally available on Linux](https://learn.microsoft.com/en-us/azure/azure-functions/supported-languages) and [supports it on Flex Consumption](https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan). Windows support is in preview. Legacy Linux Consumption does not support this version. This template already uses Flex and does not migrate existing resources from another plan.
 
 The [shared Flex host assessment](flex-host-assessment.md) records why the current
 pilot is deferred to preserve identity-only storage and durable Table state.
@@ -102,7 +106,7 @@ For a read-only audit replay, set AZURE_TENANT_ID and optionally AUDIT_INSPECTIO
 
 ## Contributor validation
 
-Use PowerShell 7.6+, Node.js 22+ and Pester 6.2.0:
+Use PowerShell 7.6+, Node.js 26.x LTS and Pester 6.2.0:
 
 ```powershell
 Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -Force

@@ -11,7 +11,19 @@ import {
   toNotificationEnvelope,
 } from "../src/contracts.js";
 
-test("predicts Teams resources when either channel CSV selects Teams", async (t) => {
+test("development and the root lock target Node.js 26 LTS", async () => {
+  const read = (file: string) =>
+    readFile(new URL(`../${file}`, import.meta.url), "utf8");
+  const manifest = JSON.parse(await read("package.json"));
+  const lock = JSON.parse(await read("package-lock.json"));
+  assert.equal(process.versions.node.split(".")[0], "26");
+  assert.equal((await read(".nvmrc")).trim(), "26");
+  assert.equal(manifest.engines.node, "26.x");
+  assert.deepEqual(lock.packages[""].engines, manifest.engines);
+  assert.match(lock.packages["node_modules/@types/node"].version, /^26\./);
+});
+
+test("predicts Linux Flex on Node 26 and Teams resources only for selected channels", async (t) => {
   const bicep = process.env.BICEP_CLI;
   if (!bicep) {
     t.skip("Set BICEP_CLI to a Bicep CLI with snapshot support");
@@ -49,7 +61,35 @@ param adminChannels = '${admin}'
     });
     const snapshot = JSON.parse(
       await readFile(join(directory, `${name}.snapshot.json`), "utf8"),
-    ) as { predictedResources: { type: string }[] };
+    ) as {
+      predictedResources: {
+        id: string;
+        type: string;
+        kind?: string;
+        sku?: { name: string; tier: string };
+        properties: {
+          reserved?: boolean;
+          serverFarmId?: string;
+          functionAppConfig?: { runtime: { name: string; version: string } };
+        };
+      }[];
+    };
+    const plan = snapshot.predictedResources.find(
+      (r) => r.type === "Microsoft.Web/serverfarms",
+    );
+    const site = snapshot.predictedResources.find(
+      (r) => r.type === "Microsoft.Web/sites",
+    );
+    assert.ok(plan && site, name);
+    assert.deepEqual(plan.sku, { name: "FC1", tier: "FlexConsumption" }, name);
+    assert.equal(plan.properties.reserved, true, name);
+    assert.equal(site.kind, "functionapp,linux", name);
+    assert.equal(site.properties.serverFarmId, plan.id, name);
+    assert.deepEqual(
+      site.properties.functionAppConfig?.runtime,
+      { name: "node", version: "26" },
+      name,
+    );
     const botResources = snapshot.predictedResources
       .map(({ type }) => type)
       .filter((type) => type.startsWith("Microsoft.BotService/"));
