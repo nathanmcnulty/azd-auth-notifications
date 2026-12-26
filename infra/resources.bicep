@@ -117,7 +117,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
     publicNetworkAccess: 'Enabled'
     functionAppConfig: {
       deployment: { storage: { type: 'blobContainer', value: '${storage.properties.primaryEndpoints.blob}${deploymentContainer.name}', authentication: { type: 'UserAssignedIdentity', userAssignedIdentityResourceId: identity.id } } }
-      runtime: { name: 'node', version: '22' }
+      runtime: { name: 'node', version: '26' }
       scaleAndConcurrency: { maximumInstanceCount: 10, instanceMemoryMB: 2048 }
     }
     siteConfig: {
