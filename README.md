@@ -21,7 +21,7 @@ A Node.js Azure Function polls Graph audit logs every five minutes and persists 
 
 ## Development
 
-Requires Node.js 22+, PowerShell 7.6+, Azure CLI, Azure Developer CLI, and Bicep via Azure CLI.
+Requires Node.js 26, PowerShell 7.6+, Azure CLI, Azure Developer CLI, and Bicep via Azure CLI.
 
     npm ci
     npm test
@@ -33,6 +33,30 @@ See [deployment](docs/deployment.md), [operations](docs/operations.md), and [val
 The solution vendors the reviewed `notification-contracts` and
 `deployment-validation` components from [azd-reference](https://github.com/nathanmcnulty/azd-reference).
 Their exact revisions and hashes are recorded in `azd-components.lock.json`.
+
+## Releases and local upgrades
+
+Use the exact source archive or an `azd init` project from a known stable tag.
+From the project root, preview with `scripts/Update-Solution.ps1` from a
+separate trusted checkout of the target tag. Both tags must be present in
+that checkout.
+
+```powershell
+../reviewed-auth-notifications/scripts/Update-Solution.ps1 -Source ../reviewed-auth-notifications -From v0.1.0 -To v0.2.0
+```
+
+Use your actual installed and target tags. Resolve conflicts before repeating
+with `-Apply`. The updater leaves saved azd settings, reports, and local
+environment files in place. Review the result before deploying separately.
+For a project initialized from an untagged revision, compare the exact
+installer source manually or prepare a fresh project. The example versions
+do not identify published releases.
+
+The existing protected-tag workflow attests and uploads the source archive.
+A stable tag matching `metadata.template` in `azure.yaml` also produces a
+separately attested `azd-solution-update.json` artifact. If publishing a GitHub
+Release through the existing maintainer process, attach that JSON unchanged.
+The first compatible tag has no predecessor transition.
 
 ## Detection
 

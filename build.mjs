@@ -6,7 +6,7 @@ await build({
   outfile: "dist/index.cjs",
   bundle: true,
   platform: "node",
-  target: "node22",
+  target: "node26",
   format: "cjs",
   external: ["@azure/functions-core"],
   legalComments: "linked",
