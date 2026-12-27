@@ -99,3 +99,33 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: ${{ steps.bundle.outputs.path }}
+
+      - name: Generate the solution update notice when the template version matches
+        id: notice
+        shell: bash
+        env:
+          VERIFIED_COMMIT: ${{ steps.verify_tag.outputs.commit }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF#refs/tags/}"
+          notice="$(python3 scripts/solution_release.py --template-notice "${tag#v}" "$VERIFIED_COMMIT")"
+          if [[ -n "$notice" ]]; then
+            path="$RUNNER_TEMP/azd-solution-update.json"
+            printf '%s\n' "$notice" > "$path"
+            echo "path=$path" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Attest the solution update notice
+        if: steps.notice.outputs.path != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ steps.notice.outputs.path }}
+
+      - name: Upload the solution update notice
+        if: steps.notice.outputs.path != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: solution-update-notice
+          path: ${{ steps.notice.outputs.path }}
+          if-no-files-found: error
+          retention-days: 90
