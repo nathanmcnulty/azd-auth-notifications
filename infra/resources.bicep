@@ -1,4 +1,6 @@
 param location string
+@description('Optional existing Log Analytics workspace resource ID for Application Insights.')
+param existingWorkspaceResourceId string = ''
 param namePrefix string
 param resourceToken string
 param environmentName string
@@ -22,6 +24,7 @@ var identityName = 'id-${namePrefix}-${resourceToken}'
 var storageName = take('stan${namePrefix}${resourceToken}', 24)
 var functionName = take('func-${namePrefix}-${resourceToken}', 60)
 var botName = take('bot-${namePrefix}-${resourceToken}', 42)
+var useStandaloneWorkspace = empty(existingWorkspaceResourceId)
 var workspaceName = take('log-${namePrefix}-${resourceToken}', 63)
 var insightsName = take('appi-${namePrefix}-${resourceToken}', 260)
 var blobDataOwner = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
@@ -78,7 +81,7 @@ resource tableRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   properties: { principalId: identity.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', tableDataContributor) }
 }
 
-resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+resource workspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' = if (useStandaloneWorkspace) {
   name: workspaceName
   location: location
   tags: tags
@@ -89,7 +92,7 @@ resource insights 'Microsoft.Insights/components@2020-02-02' = {
   location: location
   tags: tags
   kind: 'web'
-  properties: { Application_Type: 'web', WorkspaceResourceId: workspace.id, DisableLocalAuth: true }
+  properties: { Application_Type: 'web', WorkspaceResourceId: useStandaloneWorkspace ? workspace!.id : existingWorkspaceResourceId, DisableLocalAuth: true }
 }
 resource insightsRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(insights.id, identity.id, monitoringMetricsPublisher)
@@ -159,10 +162,10 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
 }
 resource ftpPolicy 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = { parent: functionApp, name: 'ftp', properties: { allow: false } }
 resource scmPolicy 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2024-04-01' = { parent: functionApp, name: 'scm', properties: { allow: false } }
-resource diagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+resource diagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (useStandaloneWorkspace) {
   name: 'send-to-log-analytics'
   scope: functionApp
-  properties: { workspaceId: workspace.id, logs: [{ categoryGroup: 'allLogs', enabled: true }], metrics: [{ category: 'AllMetrics', enabled: true }] }
+  properties: { workspaceId: workspace!.id, logs: [{ categoryGroup: 'allLogs', enabled: true }], metrics: [{ category: 'AllMetrics', enabled: true }] }
 }
 resource bot 'Microsoft.BotService/botServices@2022-09-15' = if (teamsBotEnabled) {
   name: botName

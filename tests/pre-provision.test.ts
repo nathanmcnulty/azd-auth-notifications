@@ -34,20 +34,41 @@ $saved = @{
     ALL_USERS = 'false'
     HELPDESK_TEXT = 'Offline fixture'
 }
+if ($env:OFFLINE_SHARED_WORKSPACE) {
+    $saved['AZD_MONITOR_WORKSPACE_RESOURCE_ID'] = "/subscriptions/$subscription/resourceGroups/foundation/providers/Microsoft.OperationalInsights/workspaces/shared"
+    $saved['AZD_MONITOR_WORKSPACE_LOCATION'] = 'westus2'
+    $saved['AZURE_LOCATION'] = 'westus2'
+}
 if ($env:OFFLINE_SAVED_RETENTION) {
     $saved['TERMINAL_PAYLOAD_RETENTION_DAYS'] = $env:OFFLINE_SAVED_RETENTION
 }
 function az {
-    if ($args[0] -ne 'account' -or $args[1] -ne 'show') {
-        throw "Unexpected az command: $args"
+    $global:LASTEXITCODE = 0
+    if ($args[0] -eq 'account' -and $args[1] -eq 'show') {
+        return (@{ tenantId = $tenant; id = $subscription } | ConvertTo-Json -Compress)
     }
-    @{ tenantId = $tenant; id = $subscription } | ConvertTo-Json -Compress
+    if ($env:OFFLINE_SHARED_WORKSPACE -and $args[0] -eq 'group' -and
+        $args[1] -eq 'show' -and $args[3] -eq 'foundation' -and $args[5] -eq $subscription) {
+        return '{"environment":null}'
+    }
+    if ($env:OFFLINE_SHARED_WORKSPACE -and $args[0] -eq 'resource' -and
+        $args[1] -eq 'show' -and $args[3] -eq $saved.AZD_MONITOR_WORKSPACE_RESOURCE_ID -and $args[5] -eq $subscription) {
+        Write-Host 'offline workspace checked'
+        return (@{ id = $saved.AZD_MONITOR_WORKSPACE_RESOURCE_ID; location = 'westus2'; state = 'Succeeded' } | ConvertTo-Json -Compress)
+    }
+    throw "Unexpected az command: $args"
 }
 function azd {
-    if ($args.Count -ne 3 -or $args[0] -ne 'env' -or $args[1] -ne 'get-value') {
+    if ($args.Count -eq 8 -and $args[0] -eq '-C' -and $args[2] -eq 'env' -and
+        $args[3] -eq 'get-value' -and $args[5] -eq '-e' -and $args[6] -eq 'offline' -and
+        $args[7] -eq '--no-prompt' -and
+        $args[4] -in @('AZD_MONITOR_WORKSPACE_RESOURCE_ID', 'AZD_MONITOR_WORKSPACE_LOCATION', 'AZURE_LOCATION', 'AZURE_SUBSCRIPTION_ID')) {
+        $key = $args[4]
+    } elseif ($args.Count -eq 3 -and $args[0] -eq 'env' -and $args[1] -eq 'get-value') {
+        $key = $args[2]
+    } else {
         throw "Unexpected azd command: $args"
     }
-    $key = $args[2]
     $global:LASTEXITCODE = 1
     if ($saved.ContainsKey($key)) {
         $global:LASTEXITCODE = 0
@@ -58,8 +79,9 @@ function Read-Host { throw 'Unexpected interactive prompt' }
 function node {
     if ($args[-2] -ne '--eval') { throw "Unexpected node command: $args" }
     $args[-1] += '; console.log("offline retention=" + parseConfig(process.env).terminalPayloadRetentionDays);'
-    & $env:OFFLINE_NODE @args
+    $output = & $env:OFFLINE_NODE @args
     $global:LASTEXITCODE = $LASTEXITCODE
+    $output | Write-Host
 }
 & ./scripts/Pre-Provision.ps1
 `;
@@ -85,7 +107,7 @@ test("pre-provision validates saved retention and defaults when azd has no value
     return;
   }
 
-  for (const { name, saved, expected } of [
+  for (const { name, saved, expected, shared = false } of [
     {
       name: "saved value overrides inherited value",
       saved: "30",
@@ -96,20 +118,29 @@ test("pre-provision validates saved retention and defaults when azd has no value
       saved: "",
       expected: 0,
     },
+    {
+      name: "saved shared workspace is rechecked before configuration",
+      saved: "",
+      expected: 0,
+      shared: true,
+    },
   ]) {
     await t.test(name, async () => {
-      const { stdout } = await run("pwsh", [...pwshArgs, offlineHook], {
+      const { stdout, stderr } = await run("pwsh", [...pwshArgs, offlineHook], {
         ...options,
         env: {
           ...process.env,
           AZD_NON_INTERACTIVE: "true",
           [retentionKey]: "invalid-inherited-value",
           OFFLINE_SAVED_RETENTION: saved,
+          OFFLINE_SHARED_WORKSPACE: shared ? "true" : "",
           OFFLINE_NODE: process.execPath,
         },
       });
+      assert.equal(stdout.split(/\r?\n/).includes("offline workspace checked"), shared);
       assert.ok(
         stdout.split(/\r?\n/).includes(`offline retention=${expected}`),
+        `${stdout}\n${stderr}`,
       );
     });
   }

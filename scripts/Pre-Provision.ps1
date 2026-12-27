@@ -48,6 +48,8 @@ if ($account.id -ne $subscriptionId -or $account.tenantId -ne $tenantId) {
     throw 'The Azure CLI subscription or tenant does not match the selected azd environment. Sign in through the normal broker or browser flow, then retry.'
 }
 
+& (Join-Path $PSScriptRoot 'Select-SharedWorkspace.ps1') -Environment $environmentName -ValidateSaved | Out-Null
+
 $nonInteractive = $env:AZD_NON_INTERACTIVE -eq 'true' -or $env:CI -eq 'true'
 $defaults = @{ COLLECTION_ENABLED = 'false'; AUDIT_OVERLAP_MINUTES = '60'; ALL_USERS = 'false'; HELPDESK_TEXT = '' }
 foreach ($entry in $defaults.GetEnumerator()) { if (-not (Get-EnvironmentValue $entry.Key)) { Set-EnvironmentValue $entry.Key $entry.Value } }
