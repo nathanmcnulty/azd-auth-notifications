@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
+  notificationIdempotencyKey,
   toNotificationDeliveryResult,
   toNotificationEnvelope,
 } from "../src/contracts.js";
@@ -100,25 +101,116 @@ test("maps registration events to the shared notification envelope", () => {
   });
 });
 
-test("maps provider outcomes to safe shared delivery results", () => {
+test("matches the azd-reference v1 route idempotency fixture", () => {
+  assert.equal(
+    notificationIdempotencyKey(
+      "event-42",
+      "entra.pim.roleActivated",
+      "admin-primary",
+      "11111111-1111-4111-8111-111111111111",
+    ),
+    "959a7297c0a6959906bcae516f1179312cb439d30923699f6c1c3cf08351ea37",
+  );
+});
+
+const recordedAt = "2026-09-13T12:35:00.000Z";
+const expectedTeamsResult = {
+  schemaVersion: "1.0",
+  eventId: registration.id,
+  eventType: "microsoftGraph.authenticationMethodRegistration",
+  correlationId: registration.correlationId,
+  idempotencyKey:
+    "c47fc83e27ab74d8743d626fea59ef47d1006f72ae4b508f48b06c9c1bbfa167",
+  route: {
+    id: "user.teams.fc1bf13cf814d160",
+    audience: "user",
+    transport: "teams.bot",
+  },
+  recordedAt,
+  isTest: true,
+  environment,
+};
+
+test("reports provider acceptance at the transport boundary", () => {
+  assert.deepEqual(
+    toNotificationDeliveryResult(
+      registration,
+      delivery,
+      "accepted",
+      undefined,
+      environment,
+      recordedAt,
+      true,
+    ),
+    { ...expectedTeamsResult, status: "succeeded", attempt: 1, evidence: {} },
+  );
+});
+
+test("reports known duplicate suppression without recording another attempt", () => {
+  assert.deepEqual(
+    toNotificationDeliveryResult(
+      registration,
+      delivery,
+      "alreadyDelivered",
+      undefined,
+      environment,
+      recordedAt,
+      true,
+    ),
+    {
+      ...expectedTeamsResult,
+      status: "alreadyDelivered",
+      attempt: 0,
+      evidence: {},
+    },
+  );
+});
+
+const failureFixtures = [
+  ["teams", "TeamsHttp403_BotDisabledByAdmin", "unknown"],
+  ["teams", "DeliveryOutcomeUnknown", "unknown"],
+  ["teams", "TeamsConversationUnavailable", "destinationUnavailable"],
+  ["email", "RecipientMailboxUnavailable", "destinationUnavailable"],
+  ["email", "TeamsConversationUnavailable", "unknown"],
+] as const;
+
+for (const [channel, code, category] of failureFixtures) {
+  test(`reports ${channel} ${code} as ${category}`, () => {
+    const result = toNotificationDeliveryResult(
+      registration,
+      { ...delivery, channel },
+      "review",
+      code,
+      environment,
+      recordedAt,
+      true,
+    );
+    assert.equal(
+      result.route.transport,
+      channel === "teams" ? "teams.bot" : "email.graph",
+    );
+    assert.equal(result.status, "failed");
+    assert.equal(result.attempt, 1);
+    assert.equal(result.skipReason, undefined);
+    assert.deepEqual(result.failure, { category, retryable: false, code });
+    assert.deepEqual(result.evidence, { providerCode: code });
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      new RegExp(registration.userId),
+    );
+  });
+}
+
+test("omits raw failure content from route results", () => {
   const result = toNotificationDeliveryResult(
     registration,
     delivery,
     "review",
-    "TeamsHttp403_BotDisabledByAdmin",
+    "upstream error with recipient@example.invalid",
     environment,
-    "2026-09-13T12:35:00.000Z",
-    true,
   );
-
-  assert.equal(result.route.transport, "teams.bot");
-  assert.equal(result.status, "failed");
-  assert.equal(result.failure?.category, "unknown");
-  assert.equal(result.failure?.retryable, false);
-  assert.equal(result.evidence.providerCode, "TeamsHttp403_BotDisabledByAdmin");
-  assert.match(result.idempotencyKey, /^[0-9a-f]{64}$/);
-  assert.equal(result.isTest, true);
-  assert.doesNotMatch(JSON.stringify(result), new RegExp(registration.userId));
+  assert.deepEqual(result.failure, { category: "unknown", retryable: false });
+  assert.deepEqual(result.evidence, {});
 });
 
 test("maps suppressed work to a policy skip without exposing the recipient", () => {
