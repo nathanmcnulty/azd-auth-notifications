@@ -108,7 +108,7 @@ The package requires valid public developer/privacy/terms URLs supplied by the a
     npm test
     azd deploy
 
-This repository vendors the reviewed `notification-contracts@1.0.0` and
+This repository vendors the reviewed `notification-contracts@1.0.1` and
 `deployment-validation@1.1.1` components from `azd-reference`. The exact source
 revisions and file hashes are recorded in `azd-components.lock.json`; deployment
 does not fetch components at runtime. Keep solution-specific detection, routing,
