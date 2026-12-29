@@ -70,7 +70,7 @@ export class AzureState implements State {
     );
   }
   async add(job: Job) {
-    await createDeliveryEntity(this.table, this.tenantId, job);
+    return createDeliveryEntity(this.table, this.tenantId, job);
   }
   async *pending(): AsyncGenerator<Job> {
     for await (const e of this.table.listEntities({
